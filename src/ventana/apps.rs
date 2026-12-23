@@ -10,8 +10,8 @@ use std::{
 use windows::{
     core::{Interface, PCWSTR},
     Win32::{
-        System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ},
-        UI::Shell::{IShellLinkW, ShellLink},
+        System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ},
+        UI::Shell::{IShellItem, IShellLinkW, SHCreateItemFromParsingName, ShellLink, SIGDN_NORMALDISPLAY},
     },
 };
 use windows_sys::Win32::UI::{
@@ -29,6 +29,20 @@ pub struct Ficha {
 pub fn iniciar() {
     // SAFETY: una vez, en el único hilo del programa.
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+}
+
+/// Cómo se llama en Inicio una app de la Tienda, por su identificador de Windows.
+pub fn en_inicio(id: &str) -> Option<String> {
+    let ruta = w(&format!(r"shell:AppsFolder\{id}"));
+    // SAFETY: `ruta` vive durante la llamada, y el nombre se copia antes de soltarlo.
+    unsafe {
+        let app: IShellItem = SHCreateItemFromParsingName(PCWSTR(ruta.as_ptr()), None).ok()?;
+        let nombre = app.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let t = nombre.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(nombre.0.cast()));
+        let t = t.trim();
+        (!t.is_empty()).then(|| t.into())
+    }
 }
 
 fn accesos(carpeta: &Path, salida: &mut Vec<PathBuf>) {

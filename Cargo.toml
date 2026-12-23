@@ -1,6 +1,6 @@
 [package]
 name = "bienestar"
-version = "1.6.1"
+version = "1.7.0"
 edition = "2021"
 description = "Tiempo de uso por app y límites diarios para Windows"
 publish = false
@@ -14,10 +14,11 @@ name = "Bienestar"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
-# Lo que va por COM: los accesos directos del menú Inicio, los sonidos y vídeos, el widget y
-# el arranque de la app instalada.
+# Lo que va por COM: los accesos directos del menú Inicio, los sonidos y vídeos, el widget y,
+# en la app instalada, el arranque y la carpeta de los datos.
 windows = { version = "0.62", features = [
     "ApplicationModel_Activation",
+    "Storage_Search",
     "Win32_Media_MediaFoundation",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
@@ -39,6 +40,7 @@ features = [
     "Win32_Storage_Packaging_Appx",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
+    "Win32_System_Recovery",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

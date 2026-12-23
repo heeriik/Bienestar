@@ -1,9 +1,9 @@
 //! Mira qué app está en primer plano y pone apps en pausa.
 //! Nunca abre ni toca el proceso de una partida de LoL: solo lee su nombre de la lista.
 
-use super::w;
+use super::{apps, w};
 use bienestar::{
-    catalogo::{clave_de_exe, es_cliente_lol, LOL_PARTIDA},
+    catalogo::{clave_de_exe, es_cliente_lol, es_de_la_app, LOL_PARTIDA},
     programas::{Lista, Programas},
     registro::Lol,
 };
@@ -11,7 +11,10 @@ use std::cell::RefCell;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT, WAIT_OBJECT_0},
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
-    Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
+    Storage::{
+        FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
+        Packaging::Appx::GetApplicationUserModelId,
+    },
     System::{
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -25,7 +28,7 @@ use windows_sys::Win32::{
     UI::{
         Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
         WindowsAndMessaging::{
-            EnumChildWindows, GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+            EnumChildWindows, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
             PostMessageW, ShowWindowAsync, SW_MINIMIZE, WM_CLOSE,
         },
     },
@@ -93,6 +96,22 @@ fn ruta_de(pid: u32) -> Option<String> {
         let ok = QueryFullProcessImageNameW(p, 0, b.as_mut_ptr(), &mut n) != 0;
         CloseHandle(p);
         ok.then(|| texto_de(&b))
+    }
+}
+
+/// Con qué identificador conoce Windows a un programa de la Tienda en marcha.
+fn id_de(pid: u32) -> Option<String> {
+    // SAFETY: permiso solo para consultar; `n` lleva el tamaño del búfer.
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if p.is_null() {
+            return None;
+        }
+        let mut b = [0u16; 512];
+        let mut n = b.len() as u32;
+        let error = GetApplicationUserModelId(p, &mut n, b.as_mut_ptr());
+        CloseHandle(p);
+        (error == 0).then(|| texto_de(&b))
     }
 }
 
@@ -183,18 +202,13 @@ impl Frente {
         ruta_de(self.pid)
     }
 
-    /// Nombre para enseñar: el que declara el programa o, si no, el del archivo.
+    /// Nombre para enseñar: el que tiene en Inicio, si es de la Tienda; el que declara el
+    /// programa o, si no, el del archivo. El título de la ventana no se mira, porque suele
+    /// decir qué hay abierto en ella.
     pub fn nombre(&self, ruta: &str) -> String {
-        if self.tienda {
-            let mut b = [0u16; 128];
-            // SAFETY: se pasa el tamaño del búfer.
-            unsafe { GetWindowTextW(self.hwnd, b.as_mut_ptr(), b.len() as i32) };
-            let t = texto_de(&b);
-            if !t.trim().is_empty() {
-                return t.trim().into();
-            }
-        }
-        descripcion(ruta).unwrap_or_else(|| self.exe[..self.exe.len() - 4].into())
+        let id = id_de(self.pid).filter(|id| self.tienda || es_de_la_app(ruta, id));
+        let en_inicio = id.and_then(|id| apps::en_inicio(&id));
+        en_inicio.or_else(|| descripcion(ruta)).unwrap_or_else(|| self.exe[..self.exe.len() - 4].into())
     }
 
     /// Minimiza la ventana. Devuelve false si Windows no deja.

@@ -5,12 +5,12 @@ use super::{
     px, registrar_clase, sonido, w, NADIE,
 };
 use bienestar::{
-    datos::{Datos, Ventana},
+    datos::{traer, Datos, Ventana},
     fechas::dia_de,
     registro::{duracion, minutos_hasta, App, Modo, Registro, Suceso, Tono, LOL},
     sitio::Sitio,
 };
-use std::{cell::RefCell, path::PathBuf, sync::OnceLock, time::{Instant, SystemTime}};
+use std::{cell::RefCell, sync::OnceLock, time::{Instant, SystemTime}};
 use windows_sys::Win32::{
     Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
@@ -74,11 +74,6 @@ pub fn guardar() {
     con(|e| e.datos.guardar(&mut e.r).ok());
 }
 
-/// Donde se guardan los datos, sea la app instalada o el `.exe` suelto.
-pub fn carpeta() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Bienestar")
-}
-
 pub fn dia_actual() -> i64 {
     // SAFETY: `t` es una salida válida.
     let t = unsafe {
@@ -96,23 +91,29 @@ pub fn ejecutar() {
         CreateMutexW(std::ptr::null(), 0, mutex.as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let otra = FindWindowW(clase.as_ptr(), std::ptr::null());
-            if !procesos::relevar(otra) {
-                // Ya estaba abierta: que se enseñe la que hay.
-                AllowSetForegroundWindow(ASFW_ANY);
-                PostMessageW(otra, MSG_MOSTRAR, paquete::pide_historial().into(), 0);
+            // Si Windows abre las dos al encender, se queda la instalada.
+            let sobra = paquete::la_abre_windows() && !paquete::instalada();
+            if sobra || !procesos::relevar(otra) {
+                if !paquete::la_abre_windows() {
+                    // Ya estaba abierta: que se enseñe la que hay.
+                    AllowSetForegroundWindow(ASFW_ANY);
+                    PostMessageW(otra, MSG_MOSTRAR, paquete::pide_historial().into(), 0);
+                }
                 return;
             }
         }
     }
 
-    let (mut datos, r, primera_vez) = Datos::cargar(carpeta());
+    let traidos = paquete::instalada() && traer(&paquete::carpeta_suelta(), paquete::carpeta()).unwrap_or(false);
+    let (mut datos, r, primera_vez) = Datos::cargar(paquete::carpeta().into());
     let (x, y) = colocar(&datos);
     if datos.sitio.is_some() {
         datos.posicion = Some((x, y));
     }
     let oculto = datos.oculto;
     apps::iniciar();
-    inicio::revisar();
+    inicio::revisar(traidos);
+    paquete::volver_al_actualizarse();
     registrar_clase(CLASE, Some(proc), CS_DBLCLKS);
     aviso::registrar();
     panel::registrar();
@@ -148,7 +149,7 @@ pub fn ejecutar() {
         }
         if paquete::pide_historial() {
             panel::abrir_en(Pantalla::Historial);
-        } else if primera_vez || !paquete::al_encender() {
+        } else if primera_vez || !paquete::la_abre_windows() {
             panel::abrir();
         }
 
@@ -485,7 +486,13 @@ fn pintar_contador(l: &Lienzo) {
         };
         let limite = f64::from(a.limite.map_or(0, |l| l.minutos)) * 60.0;
         let x = m + l.medir(&grande, 24, true) + px(7);
-        l.texto(&format!("de {}", duracion(limite)), 13, false, TENUE, RECT { left: x, bottom: r.bottom - px(4), ..r }, linea | DT_BOTTOM);
+        // «1 h 15 min de 1 h 15 min» no cabe: entonces el límite se escribe como en un reloj.
+        let mut de = format!("de {}", duracion(limite));
+        if l.medir(&de, 13, false) > r.right - x {
+            let minutos = limite as i64 / 60;
+            de = format!("de {}:{:02} h", minutos / 60, minutos % 60);
+        }
+        l.texto(&de, 13, false, TENUE, RECT { left: x, bottom: r.bottom - px(4), ..r }, linea | DT_BOTTOM);
         let (estado, tono): (String, Tono) = e.r.estado(clave);
         l.barra(rect(m, px(66), util, px(5)), a.gastado() / limite, color_barra(tono));
         l.texto(&estado, 13, false, color_texto(tono), rect(m, px(75), util, px(20)), linea | DT_VCENTER);
@@ -561,7 +568,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 DestroyWindow(hwnd);
             }
         }
-        WM_ENDSESSION => guardar(),
+        WM_ENDSESSION if wp != 0 => {
+            guardar();
+            if lp as u32 & ENDSESSION_CLOSEAPP != 0 {
+                DestroyWindow(hwnd); // no se apaga el PC: se va a actualizar Bienestar
+            }
+        }
         WM_DESTROY => {
             aviso::cerrar(); // si hay un vídeo en marcha, se para antes de salir
             guardar();

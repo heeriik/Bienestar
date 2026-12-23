@@ -1,0 +1,120 @@
+/* Los colores son los de la app: src/ventana/pintar.rs. */
+:root {
+  color-scheme: dark;
+  --fondo: #18191c;
+  --superficie: #24262a;
+  --encima: #2f3237;
+  --borde: #36393f;
+  --texto: #f1f2f4;
+  --tenue: #a3a7af;
+  --acento: #4cc38a;
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  background: var(--fondo);
+  color: var(--texto);
+  font: 1.0625rem/1.65 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+a { color: var(--acento); text-underline-offset: 0.2em; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--acento); outline-offset: 4px; border-radius: 4px; }
+
+.cabecera, main, .pie { width: min(100% - 3rem, 68rem); margin-inline: auto; }
+
+.cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 2rem;
+  padding-block: 1.5rem;
+}
+.cabecera a { color: var(--tenue); text-decoration: none; }
+.cabecera a:hover { color: var(--texto); }
+.cabecera nav { display: flex; gap: 1.5rem; }
+.cabecera .marca { display: flex; align-items: center; gap: 0.7rem; color: var(--texto); font-weight: 600; }
+
+h1, h2 { line-height: 1.15; letter-spacing: -0.02em; font-weight: 600; text-wrap: balance; }
+h1 { margin: 0; font-size: clamp(2.3rem, 6.4vw, 4rem); }
+h1 span { display: block; }
+h2 { margin: 0 0 0.75rem; font-size: clamp(1.5rem, 3.4vw, 2.1rem); }
+p { margin: 0 0 1rem; }
+
+img { display: block; max-width: 100%; height: auto; }
+.captura { border: 1px solid var(--borde); border-radius: 14px; }
+
+/* Portada */
+.portada { padding-block: clamp(2rem, 7vw, 5rem) 0; }
+.entrada { max-width: 38rem; margin: 1.4rem 0 2rem; color: var(--tenue); font-size: clamp(1.1rem, 2vw, 1.3rem); }
+.boton {
+  display: inline-block;
+  padding: 0.85rem 1.6rem;
+  border-radius: 10px;
+  background: var(--acento);
+  color: #10231a;
+  font-weight: 600;
+  text-decoration: none;
+}
+.boton:hover { background: #63d29c; }
+.boton.pronto { background: var(--superficie); color: var(--texto); }
+.letra { margin: 0.9rem 0 0; color: var(--tenue); font-size: 0.95rem; }
+.portada .captura { margin-top: clamp(2.5rem, 6vw, 4rem); }
+
+/* Un tema con su imagen al lado; en el móvil, debajo */
+.tema {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: center;
+  gap: 2rem clamp(2rem, 5vw, 4rem);
+  padding-top: clamp(4rem, 10vw, 7rem);
+}
+.tema.vuelta { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.tema.vuelta > :first-child { order: 2; }
+.tema p, .tema dd { color: var(--tenue); }
+.tema p:last-child { margin-bottom: 0; }
+dl { margin: 0; }
+dt { font-weight: 600; }
+dd { margin: 0 0 1.1rem; }
+dd:last-child { margin-bottom: 0; }
+
+@media (max-width: 52rem) {
+  .tema, .tema.vuelta { grid-template-columns: minmax(0, 1fr); }
+  .tema.vuelta > :first-child { order: 0; }
+}
+
+/* Texto seguido: datos, preguntas y privacidad */
+.texto { max-width: 42rem; padding-top: clamp(4rem, 10vw, 7rem); }
+.texto h2:not(:first-child) { margin-top: 2.6rem; font-size: 1.35rem; letter-spacing: -0.01em; }
+.texto li { margin-bottom: 0.5rem; }
+.texto ul { margin: 0 0 1rem; padding-left: 1.2rem; }
+.texto li::marker { color: var(--acento); }
+.privacidad { padding-top: clamp(1.5rem, 5vw, 3.5rem); }
+.privacidad h1 { font-size: clamp(2rem, 5vw, 2.8rem); }
+.privacidad .fecha { margin: 0.8rem 0 2rem; color: var(--tenue); }
+
+details { border-top: 1px solid var(--borde); }
+details:last-of-type { border-bottom: 1px solid var(--borde); }
+summary { padding-block: 1rem; font-weight: 600; cursor: pointer; }
+summary::marker { color: var(--acento); }
+details p { color: var(--tenue); padding-left: 1.15rem; }
+
+.pie {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin-top: clamp(4rem, 10vw, 7rem);
+  padding-block: 1.5rem 3rem;
+  border-top: 1px solid var(--borde);
+  color: var(--tenue);
+  font-size: 0.95rem;
+}
+.pie a { color: inherit; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}

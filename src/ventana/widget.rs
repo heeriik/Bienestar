@@ -37,7 +37,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// Con esto abre Windows el programa. Va también en `paquete/AppxManifest.xml`, igual que el
 /// número de la clase.
 pub const ARGUMENTO: &str = "-RegisterProcessAsComServer";
-const NUMERO: GUID = GUID::from_u128(0x7a1f0c52_3d5e_4b0e_9c6a_5f2e8b41d907);
+const NUMERO: GUID = GUID::from_u128(0xed5f9f2f_c37c_4b34_bf15_69e7107059df);
 
 /// Cada cuánto se mira si hay tiempo nuevo con el widget a la vista.
 const CADA: Duration = Duration::from_secs(5);
@@ -71,10 +71,10 @@ fn cambiar(f: impl FnOnce(&mut Estado)) {
 impl Estado {
     /// La tarjeta con lo último que haya guardado Bienestar.
     fn tarjeta(&mut self) -> String {
-        let carpeta = contador::carpeta();
-        let ultimos = guardados(&carpeta);
+        let carpeta = paquete::carpeta();
+        let ultimos = guardados(carpeta);
         if ultimos.is_some() && ultimos != self.guardados {
-            let (_, r, falta) = Datos::cargar(carpeta);
+            let (_, r, falta) = Datos::cargar(carpeta.into());
             // Si justo se estaba guardando y no se ha podido leer, se prueba a la siguiente.
             if !falta {
                 (self.registro, self.guardados) = (Some(r), ultimos);

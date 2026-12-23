@@ -3,27 +3,20 @@
 Cuánto usas cada app del PC y límites de tiempo para las que elijas, como
 «Bienestar digital» de Android.
 
-Se puede tener de dos formas, y las dos usan los mismos datos:
+Se puede tener de dos formas:
 
-- **Instalada**, con `Instalar Bienestar.msix`: sale en Inicio y tiene widget. Windows 11.
+- **Instalada**, desde la Microsoft Store (todavía no está publicada): se actualiza sola, sale
+  en Inicio y tiene widget. Windows 11.
 - **Suelta**, con `Bienestar.exe`: no instala nada y no tiene widget. Windows 10 u 11.
 
-Aquí está el código. Los dos programas salen de seguir «Compilarla», más abajo.
+La web es <https://heeriik.github.io/Bienestar/>. Aquí está el código.
 
-## Instalarla o actualizarla
+## De la suelta a la instalada
 
-1. Si Bienestar está abierta, sal desde su menú: clic derecho en su icono, junto al reloj.
-2. Abre `Instalar Bienestar.msix` y pulsa el botón de instalar o actualizar. Tus límites y
-   tu historial se conservan.
+La primera vez que abres la instalada, copia los límites y el historial de la suelta. Desde
+entonces cada una lleva los suyos, así que quédate con una: al abrir una, se cierra la otra.
 
-Windows solo la instala si se fía de su certificado, que se crea en el PC donde se
-empaqueta. Hay que añadirlo una vez en cada PC, en una consola de administrador, y tener
-«Windows App Runtime» 2.4 o posterior, de Microsoft:
-
-    certutil -addstore TrustedPeople paquete\Bienestar.cer
-
-El `.exe` suelto se actualiza abriendo el nuevo desde otra carpeta: cierra el anterior. No
-hace falta tener los dos; si abres uno, se cierra el otro.
+El `.exe` suelto se actualiza abriendo el nuevo desde otra carpeta: cierra el anterior.
 
 ## La ventana
 
@@ -97,23 +90,14 @@ más cerca de acabarse. Pulsa uno para cambiarlo o quitarlo.
 ## Quitarla
 
 - **Instalada:** Configuración > Aplicaciones > Aplicaciones instaladas > Bienestar >
-  Desinstalar. Se van el programa, el widget y el arranque.
+  Desinstalar. Se va todo, también tus límites y tu historial.
 - **Suelta:** desactiva «Abrir al encender el PC», en «Ajustes», sal desde el menú y borra el
-  `.exe`.
+  `.exe`. Tus datos se quedan en `%LOCALAPPDATA%\Bienestar`: si no los quieres, borra esa
+  carpeta.
 
-Tus datos se quedan en `%LOCALAPPDATA%\Bienestar`, y solo están ahí, en tu PC. Si no los
-quieres, borra esa carpeta: `datos.ini` tiene tus límites y lo de hoy, y `historial.txt`,
-una línea por cada día anterior.
-
-Para que Windows deje de fiarse del certificado, después de desinstalarla, en una consola de
-administrador:
-
-    certutil -delstore TrustedPeople Bienestar
-
-La clave con la que se firma está en tu usuario de Windows y no se puede copiar a otro
-sitio. Si no vas a hacer más versiones, bórrala también, en PowerShell normal:
-
-    Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq 'CN=Bienestar' | Remove-Item -DeleteKey
+Tus datos solo están en tu PC. `datos.ini` tiene tus límites y lo de hoy, e `historial.txt`,
+una línea por cada día anterior. Los de la instalada están en la carpeta que le da Windows,
+dentro de `%LOCALAPPDATA%\Packages`.
 
 ## Compilarla
 
@@ -126,11 +110,41 @@ sitio. Si no vas a hacer más versiones, bórrala también, en PowerShell normal
 
        powershell -ExecutionPolicy Bypass -File paquete\traer-herramientas.ps1
 
-4. En Windows, desde esta carpeta, haz el instalador. Queda en la carpeta de fuera:
-
-       powershell -ExecutionPolicy Bypass -File paquete\empaquetar.ps1
-
 El número de versión se cambia en `Cargo.toml`.
+
+### Probarla instalada en este PC
+
+En Windows, desde esta carpeta:
+
+    powershell -ExecutionPolicy Bypass -File paquete\empaquetar.ps1
+
+Deja `Instalar Bienestar.msix` en la carpeta de fuera. Windows solo lo instala si se fía de su
+certificado, que se crea en el PC donde se empaqueta. Hay que añadirlo una vez, en una consola
+de administrador, y tener «Windows App Runtime» 2.4 o posterior, de Microsoft:
+
+    certutil -addstore TrustedPeople paquete\Bienestar.cer
+
+Para que Windows deje de fiarse de él, después de desinstalarla y también como administrador:
+
+    certutil -delstore TrustedPeople Bienestar
+
+La clave con la que se firma está en tu usuario de Windows y no se puede copiar a otro
+sitio. Si no vas a hacer más pruebas, bórrala también, en PowerShell normal:
+
+    Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq 'CN=Bienestar' | Remove-Item -DeleteKey
+
+### Subirla a la Microsoft Store
+
+1. Haz el paquete. Queda en la carpeta de fuera, como `Bienestar-1.2.3.msix`, y sin firmar,
+   porque la firma la pone la Tienda:
+
+       powershell -ExecutionPolicy Bypass -File paquete\empaquetar.ps1 -Tienda
+
+   Los nombres que exige la Tienda van en `paquete/tienda.json`, y salen de «Product
+   identity», en Partner Center.
+2. Súbelo en Partner Center. Los textos de la ficha están en `paquete/ficha-tienda.md`.
+
+### Qué hay en cada sitio
 
 - `src/registro.rs`: tiempo, límites, avisos y pausas.
 - `src/reloj.rs`: escribir un tiempo en horas y minutos.
@@ -148,3 +162,4 @@ El número de versión se cambia en `Cargo.toml`.
 - `paquete/`: la ficha de la app para Windows, sus iconos y el instalador. Los iconos se
   dibujan con `imagenes.py` (Python con Pillow). Lo que trae `traer-herramientas.ps1` es de
   Microsoft, con sus propias condiciones, y no está en el repositorio.
+- `docs/`: la web y la página de privacidad que pide la Tienda. Las enseña GitHub Pages.

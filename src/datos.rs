@@ -56,6 +56,20 @@ pub fn guardados(carpeta: &Path) -> Option<SystemTime> {
     fs::metadata(carpeta.join(ARCHIVO)).and_then(|m| m.modified()).ok()
 }
 
+/// Copia los datos de una carpeta a otra que todavía no tenga, y dice si lo ha hecho.
+pub fn traer(de: &Path, a: &Path) -> io::Result<bool> {
+    if a.join(ARCHIVO).exists() || !de.join(ARCHIVO).exists() {
+        return Ok(false);
+    }
+    fs::create_dir_all(a)?;
+    if de.join(HISTORIAL).exists() {
+        fs::copy(de.join(HISTORIAL), a.join(HISTORIAL))?;
+    }
+    // Este, el último: mientras no esté, la próxima vez se vuelve a copiar todo.
+    fs::copy(de.join(ARCHIVO), a.join(ARCHIVO))?;
+    Ok(true)
+}
+
 type Seccion<'a> = HashMap<&'a str, &'a str>;
 
 fn num(s: &Seccion, k: &str) -> Option<i64> {
@@ -310,6 +324,33 @@ mod tests {
         assert_eq!((r.usos(100)["a.exe"], r.usos(101)["a.exe"], r.dias()), (70, 9, (100, 101)));
         assert_eq!(fs::read_to_string(&archivo).unwrap().matches("a.exe").count(), 2);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn se_traen_los_datos_de_otra_carpeta_una_vez() {
+        let (vieja, nueva) = (carpeta("vieja"), carpeta("nueva").join("dentro"));
+        let lee = |c: &Path, archivo| fs::read_to_string(c.join(archivo)).unwrap();
+        assert!(!traer(&vieja, &nueva).unwrap()); // no había nada que traer
+        assert!(!nueva.exists());
+
+        fs::create_dir_all(&vieja).unwrap();
+        fs::write(vieja.join(ARCHIVO), "version=3\ndia=100\n\n[a.exe]\nhoy=70\n").unwrap();
+        assert!(traer(&vieja, &nueva).unwrap()); // sin historial todavía
+        assert!(!nueva.join(HISTORIAL).exists());
+        fs::remove_dir_all(&nueva).unwrap();
+
+        fs::write(vieja.join(HISTORIAL), "\n1970-04-10|a.exe:30\n").unwrap();
+        assert!(traer(&vieja, &nueva).unwrap());
+        let (_, r, primera) = Datos::cargar(nueva.clone());
+        assert!(!primera);
+        assert_eq!((r.apps["a.exe"].hoy, r.usos(99)["a.exe"]), (70.0, 30));
+
+        // Lo de la otra sigue donde estaba, y ya no se vuelve a mirar.
+        fs::write(nueva.join(ARCHIVO), "version=3\ndia=101\n").unwrap();
+        assert!(!traer(&vieja, &nueva).unwrap());
+        assert_eq!((lee(&nueva, ARCHIVO), lee(&vieja, ARCHIVO).contains("hoy=70")), ("version=3\ndia=101\n".into(), true));
+        fs::remove_dir_all(vieja).unwrap();
+        fs::remove_dir_all(nueva.parent().unwrap()).unwrap();
     }
 
     #[test]

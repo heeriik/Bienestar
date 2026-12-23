@@ -15,7 +15,7 @@ const VALOR: &str = "Bienestar";
 /// El de `StartupTask` en `paquete/AppxManifest.xml`.
 const TAREA: &str = "Bienestar";
 
-/// Con esto se abre el `.exe` suelto al encender el PC, para no enseñar la ventana.
+/// Con esto la abre Windows cuando no hay que enseñar la ventana.
 pub const ARGUMENTO: &str = "--inicio";
 
 pub fn activado() -> bool {
@@ -32,11 +32,12 @@ pub fn poner(si: bool) -> bool {
     si
 }
 
-/// Al abrirse: si se movió el `.exe` de carpeta, apunta la nueva. Y si se acaba de instalar
-/// la app, se queda ella con el arranque: con los dos, cada uno cerraría al otro.
-pub fn revisar() {
-    if hay_entrada() && poner(true) && paquete::instalada() {
-        cambiar_entrada(false);
+/// Al abrirse. El `.exe` suelto, si se movió de carpeta, apunta la nueva. La app instalada,
+/// si acaba de traer los datos del suelto, se queda también con el arranque; la entrada del
+/// registro no la puede quitar, porque Windows no le deja tocar lo que no es suyo.
+pub fn revisar(traidos: bool) {
+    if hay_entrada() && (traidos || !paquete::instalada()) {
+        poner(true);
     }
 }
 

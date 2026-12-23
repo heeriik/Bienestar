@@ -36,6 +36,13 @@ pub fn es_cliente_lol(exe: &str) -> bool {
     ["leagueclient.exe", "leagueclientux.exe", "leagueclientuxrender.exe"].contains(&exe.to_lowercase().as_str())
 }
 
+/// Si un programa es de la app de la Tienda que dice Windows (`Nombre_editor!App`). Los que
+/// abre esa app llevan su mismo identificador, pero no están en su carpeta.
+pub fn es_de_la_app(ruta: &str, id: &str) -> bool {
+    let en_la_ruta = |nombre: &str| ruta.to_lowercase().contains(&format!(r"\{}_", nombre.to_lowercase()));
+    id.split_once('_').is_some_and(|(nombre, _)| en_la_ruta(nombre))
+}
+
 /// Clave de un `.exe` (solo el nombre, sin carpeta). Junta los que son una misma app.
 pub fn clave_de_exe(exe: &str) -> Option<String> {
     let e = exe.to_lowercase();
@@ -103,5 +110,15 @@ mod tests {
         assert_eq!(c("Bloc de notas", r"C:\WINDOWS\system32\notepad.exe", ""), None);
         assert_eq!(c("Manual", r"C:\P\manual.pdf", ""), None);
         assert_eq!(c("Vacío", "", ""), None);
+    }
+
+    #[test]
+    fn el_identificador_vale_solo_para_los_programas_de_esa_app() {
+        let bloc = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
+        assert!(es_de_la_app(r"C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.0.0.0_x64__8wekyb3d8bbwe\Notepad\Notepad.exe", bloc));
+        assert!(es_de_la_app(r"D:\WindowsApps\microsoft.windowsnotepad_11.0.0.0_x64__8wekyb3d8bbwe\Notepad\Notepad.exe", bloc));
+        assert!(!es_de_la_app(r"C:\Python\python.exe", bloc)); // lo ha abierto el Bloc de notas
+        assert!(!es_de_la_app("", bloc));
+        assert!(!es_de_la_app(r"C:\_\python.exe", "sin editor"));
     }
 }

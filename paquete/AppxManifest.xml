@@ -6,22 +6,18 @@
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
-  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 com desktop desktop6 rescap">
+  IgnorableNamespaces="uap uap3 com desktop rescap">
 
-  <!-- «Publisher» tiene que ser igual que el nombre del certificado con el que se firma.
-       La versión la pone empaquetar.ps1, que la lee de Cargo.toml. -->
+  <!-- «Publisher» tiene que ser igual que el nombre del certificado con el que se firma. Para
+       la Microsoft Store, empaquetar.ps1 cambia estos nombres por los de tienda.json. También
+       pone la versión, que lee de Cargo.toml. -->
   <Identity Name="Bienestar" Publisher="CN=Bienestar" Version="0.0.0.0" ProcessorArchitecture="x64" />
 
   <Properties>
     <DisplayName>Bienestar</DisplayName>
     <PublisherDisplayName>Bienestar</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <!-- Sin esto, Windows guardaría los datos en una carpeta privada y los borraría al
-         desinstalar. Así siguen en %LOCALAPPDATA%\Bienestar, como con el .exe suelto. -->
-    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
-    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
   </Properties>
 
   <Dependencies>
@@ -35,7 +31,8 @@
   </Resources>
 
   <Applications>
-    <Application Id="App" Executable="Bienestar.exe" EntryPoint="Windows.FullTrustApplication">
+    <!-- Por este «Id» sabe Bienestar que es la instalada; está en src/ventana/paquete.rs. -->
+    <Application Id="Bienestar" Executable="Bienestar.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Bienestar"
         Description="Cuenta el tiempo que usas cada app y te ayuda a ponerle límite."
@@ -54,7 +51,7 @@
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:ExeServer Executable="Bienestar.exe" Arguments="-RegisterProcessAsComServer" DisplayName="Bienestar">
-              <com:Class Id="7a1f0c52-3d5e-4b0e-9c6a-5f2e8b41d907" DisplayName="Bienestar" />
+              <com:Class Id="ed5f9f2f-c37c-4b34-bf15-69e7107059df" DisplayName="Bienestar" />
             </com:ExeServer>
           </com:ComServer>
         </com:Extension>
@@ -68,7 +65,7 @@
                   <Icon Path="Assets\Widget.png" />
                 </ProviderIcons>
                 <Activation>
-                  <CreateInstance ClassId="7a1f0c52-3d5e-4b0e-9c6a-5f2e8b41d907" />
+                  <CreateInstance ClassId="ed5f9f2f-c37c-4b34-bf15-69e7107059df" />
                 </Activation>
                 <Definitions>
                   <Definition Id="Hoy" DisplayName="Bienestar" Description="Tu tiempo de hoy y las apps que más has usado." AllowMultiple="false">
@@ -113,7 +110,6 @@
 
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
 
   <Extensions>
