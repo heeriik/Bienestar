@@ -1,15 +1,14 @@
 //! Dónde va el contador flotante, o quitarlo.
 
 use super::*;
-use bienestar::sitio::Sitio;
 
 /// Lo más que ocupa el dibujo de la pantalla.
-const ANCHO: i32 = 288;
-const ALTO: i32 = 180;
+const ANCHO: i32 = 440;
+const ALTO: i32 = 240;
 
 impl Lugar {
-    /// En pocas palabras, para el menú de la ventana.
-    pub(super) fn resumen(&self) -> &'static str {
+    /// En pocas palabras, para ponerlo debajo del dibujo.
+    fn resumen(&self) -> &'static str {
         match self.sitio {
             _ if !self.visible => "Oculto: Bienestar sigue en segundo plano",
             Some(s) => s.nombre(),
@@ -19,38 +18,34 @@ impl Lugar {
 }
 
 impl Panel {
-    pub(super) fn pintar_contador(&mut self, l: &Lienzo) {
+    pub(super) fn pintar_contador(&mut self, l: &mut Lienzo) {
         let Some(g) = lugar() else { return };
-        let util = l.ancho - 2 * px(M);
-        let arriba = px(64);
-        let mut y = arriba + px(4) - self.desplazado;
+        let c = Columnas::nuevas(l, px(PRIMERA), self.desplazado);
 
-        let r = rect(px(M - 12), y, util + px(24), px(44));
-        if self.zona(l, r, 8, Accion::VerContador) {
-            l.redondo(r, 8, SUPERFICIE);
-        }
-        self.casilla(l, rect(px(M), y + px(12), px(20), px(20)), g.visible, false);
-        l.texto("Mostrar el contador", 14, true, TEXTO, rect(px(M + 34), y, util - px(34), px(44)), LINEA);
-        y += px(50);
+        let y = c.primera(l);
+        let y = self.fila_interruptor(l, y, "Mostrar el contador", "", g.visible, Accion::VerContador);
         let t = "Si lo quitas, Bienestar sigue contando, avisando y guardando el historial en segundo plano. Para abrirla, pulsa su \
                  icono junto al reloj de Windows; si no lo ves, está en la flecha ^.";
-        y = nota(l, y, t, TENUE) + px(14);
+        let y = nota(l, y + px(4), t, TENUE);
 
-        l.texto("Dónde va", 13, false, TENUE, rect(px(M), y, util, px(20)), LINEA);
-        y = self.pintar_pantalla(l, y + px(30), &g) + px(14);
+        let y = c.segunda(l, y + px(16));
+        let util = l.ancho - 2 * px(M);
+        l.texto("Dónde se ve", 13, false, TENUE, rect(px(M), y, util, px(20)), LINEA);
+        let y = self.pintar_pantalla(l, y + px(30), &g) + px(14);
         l.texto(g.resumen(), 14, true, TEXTO, rect(px(M), y, util, px(20)), LINEA | DT_CENTER);
         let t = if g.visible { "Pulsa un sitio, o arrastra el contador a donde quieras." } else { "Pulsa un sitio para volver a mostrarlo ahí." };
         l.texto(t, 13, false, TENUE, rect(px(M), y + px(24), util, px(20)), LINEA | DT_CENTER);
 
-        self.cabecera(l, "Contador flotante", arriba, Pantalla::Hoy);
-        self.medir_lista(l, arriba, y + px(60));
+        c.acabar(l);
+        self.cabecera(l, "Contador", px(ARRIBA));
+        self.medir_lista(l, px(ARRIBA), y + px(56));
     }
 
     /// La pantalla en pequeño, con el contador donde está y los sitios donde puede ir.
     fn pintar_pantalla(&mut self, l: &Lienzo, y: i32, g: &Lugar) -> i32 {
         let p = g.pantalla;
         let (ancho, alto) = ((p.right - p.left) as f32, (p.bottom - p.top) as f32);
-        let escala = (px(ANCHO) as f32 / ancho).min(px(ALTO) as f32 / alto);
+        let escala = (px(ANCHO).min(l.ancho - 2 * px(M)) as f32 / ancho).min(px(ALTO) as f32 / alto);
         let mapa = rect((l.ancho - (ancho * escala) as i32) / 2, y, (ancho * escala) as i32, (alto * escala) as i32);
         // De la pantalla de verdad al dibujo, sin salirse de él.
         let en_mapa = |r: RECT| {

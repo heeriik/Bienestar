@@ -25,6 +25,24 @@ pub struct Datos {
     /// El sitio fijo elegido, o None si se ha arrastrado a otro lado.
     pub sitio: Option<Sitio>,
     pub oculto: bool,
+    pub ventana: Option<Ventana>,
+}
+
+/// Cómo se dejó la ventana principal, para abrirla igual.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ventana {
+    /// Izquierda, arriba, derecha y abajo cuando no está maximizada.
+    pub bordes: [i32; 4],
+    pub maximizada: bool,
+}
+
+impl Ventana {
+    /// Lee "izquierda arriba derecha abajo maximizada".
+    fn leer(t: &str) -> Option<Ventana> {
+        let n: Vec<i32> = t.split(' ').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+        let [x, y, derecha, abajo, maximizada] = n[..] else { return None };
+        (x < derecha && y < abajo).then_some(Ventana { bordes: [x, y, derecha, abajo], maximizada: maximizada == 1 })
+    }
 }
 
 const ARCHIVO: &str = "datos.ini";
@@ -78,7 +96,8 @@ impl Datos {
         let posicion = num(&general, "x").zip(num(&general, "y")).map(|(x, y)| (x as i32, y as i32));
         // Hasta la 1.3 solo se podía arrastrar: quien lo hizo lo sigue teniendo donde lo dejó.
         let sitio = general.get("sitio").and_then(|t| Sitio::leer(t)).or(posicion.is_none().then(Sitio::default));
-        (Datos { carpeta, posicion, sitio, oculto: num(&general, "oculto") == Some(1) }, registro, primera_vez)
+        let ventana = general.get("ventana").and_then(|t| Ventana::leer(t));
+        (Datos { carpeta, posicion, sitio, oculto: num(&general, "oculto") == Some(1), ventana }, registro, primera_vez)
     }
 
     pub fn guardar(&self, r: &mut Registro) -> io::Result<()> {
@@ -97,6 +116,9 @@ impl Datos {
             let _ = writeln!(t, "sitio={c} {f}");
         }
         let _ = writeln!(t, "oculto={}", i32::from(self.oculto));
+        if let Some(Ventana { bordes: [x, y, derecha, abajo], maximizada }) = self.ventana {
+            let _ = writeln!(t, "ventana={x} {y} {derecha} {abajo} {}", i32::from(maximizada));
+        }
         r.circulo(); // pone al día los colores, aunque la ventana no se haya abierto
         let _ = writeln!(t, "colores={}", r.colores.join("/"));
         for (clave, a) in &r.apps {
@@ -208,13 +230,15 @@ mod tests {
         d.posicion = Some((-50, 40));
         d.sitio = Some(Sitio(0, 1));
         d.oculto = true;
+        assert_eq!(d.ventana, None);
+        d.ventana = Some(Ventana { bordes: [-1500, 20, -400, 720], maximizada: true });
         d.guardar(&mut r).unwrap();
         d.guardar(&mut r).unwrap();
 
         let (d2, r2, primera) = Datos::cargar(dir.clone());
         assert!(!primera && d2.oculto);
         assert_eq!((d2.posicion, d2.sitio, r2.dia), (Some((-50, 40)), Some(Sitio(0, 1)), Some(100)));
-        assert_eq!(r2.apps, r.apps);
+        assert_eq!((r2.apps, d2.ventana), (r.apps.clone(), d.ventana));
         // Cada app sigue con su color después de cerrar.
         assert!(r.colores.contains(&"dos[1].exe".to_string()));
         assert_eq!(r2.colores, r.colores);
@@ -305,6 +329,15 @@ mod tests {
         d.guardar(&mut r).unwrap();
         assert!(!Datos::cargar(dir.clone()).1.apps["a.exe"].se_puede_aflojar());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn la_ventana_se_lee_entera_o_nada() {
+        let v = |t| Ventana::leer(t).map(|v| (v.bordes, v.maximizada));
+        assert_eq!(v("10 20 910 720 0"), Some(([10, 20, 910, 720], false)));
+        for mal in ["", "10 20 910 720", "10 20 910 720 0 5", "10 20 x 720 0", "910 20 10 720 0", "10 20 910 20 1"] {
+            assert_eq!(v(mal), None, "{mal}");
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@ use super::{
     px, registrar_clase, sonido, w, NADIE,
 };
 use bienestar::{
-    datos::Datos,
+    datos::{Datos, Ventana},
     fechas::dia_de,
     registro::{duracion, minutos_hasta, App, Modo, Registro, Suceso, Tono, LOL},
     sitio::Sitio,
@@ -142,12 +142,10 @@ pub fn ejecutar() {
         if !oculto {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
-        if primera_vez {
-            panel::abrir(true);
-        } else if paquete::pide_historial() {
+        if paquete::pide_historial() {
             panel::abrir_en(Pantalla::Historial);
-        } else if !paquete::al_encender() {
-            panel::abrir(false);
+        } else if primera_vez || !paquete::al_encender() {
+            panel::abrir();
         }
 
         let mut m: MSG = std::mem::zeroed();
@@ -251,6 +249,15 @@ pub fn lugar() -> Option<Lugar> {
     };
     let (pantalla, libre) = pantalla_de(&contador);
     Some(Lugar { visible, sitio, pantalla, libre, contador })
+}
+
+/// Cómo se dejó la ventana principal.
+pub fn ventana_guardada() -> Option<Ventana> {
+    con(|e| e.datos.ventana).flatten()
+}
+
+pub fn recordar_ventana(v: Ventana) {
+    con(|e| e.datos.ventana = Some(v));
 }
 
 // ----------------------------------------------------------------- Cada segundo
@@ -413,7 +420,7 @@ fn menu(hwnd: HWND) {
         id as usize
     };
     match elegido {
-        MENU_PANEL => panel::abrir(false),
+        MENU_PANEL => panel::abrir(),
         MENU_HISTORIAL => panel::abrir_en(Pantalla::Historial),
         MENU_SITIO => panel::abrir_en(Pantalla::Contador),
         MENU_MOSTRAR => {
@@ -509,16 +516,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_CAPTURECHANGED => {
             con(|e| e.agarre = None);
         }
-        WM_LBUTTONDBLCLK => panel::abrir(false),
+        WM_LBUTTONDBLCLK => panel::abrir(),
         WM_RBUTTONUP => menu(hwnd),
 
         MSG_BANDEJA => match lp as u32 {
-            WM_LBUTTONUP => panel::abrir(false),
+            WM_LBUTTONUP => panel::abrir(),
             WM_RBUTTONUP => menu(hwnd),
             _ => {}
         },
         MSG_MOSTRAR if wp == 1 => panel::abrir_en(Pantalla::Historial),
-        MSG_MOSTRAR => panel::abrir(false),
+        MSG_MOSTRAR => panel::abrir(),
 
         // Cambia la resolución, o la barra de tareas de tamaño o de lado.
         WM_DISPLAYCHANGE => recolocar(),

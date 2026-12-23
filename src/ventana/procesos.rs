@@ -130,6 +130,9 @@ fn frente(todos: &HashMap<u32, String>) -> Option<Frente> {
         return None;
     }
     let mut pid = pid_de(hwnd);
+    if pid == std::process::id() {
+        return None; // mirar Bienestar no cuenta, se llame como se llame su archivo
+    }
     let tienda = todos.get(&pid)?.eq_ignore_ascii_case("ApplicationFrameHost.exe");
     if tienda {
         let mut par = (pid, 0);

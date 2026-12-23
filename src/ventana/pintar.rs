@@ -109,11 +109,16 @@ pub struct Lienzo {
     pantalla: HDC,
     mapa: HBITMAP,
     previo: HGDIOBJ,
-    /// Los píxeles de `mapa`, `ancho * alto`, en formato 0x00RRGGBB.
+    /// Los píxeles de `mapa`, `entero * alto`, en formato 0x00RRGGBB.
     pixeles: *mut u32,
     pub dc: HDC,
-    pub ancho: i32,
+    /// Lo que mide la ventana por dentro.
+    pub entero: i32,
     pub alto: i32,
+    /// La franja donde se pinta: dónde empieza y cuánto mide de ancho. Todo se coloca
+    /// contando desde su borde izquierdo.
+    pub x: i32,
+    pub ancho: i32,
 }
 
 impl Lienzo {
@@ -140,10 +145,17 @@ impl Lienzo {
             let mapa = CreateDIBSection(dc, &formato, DIB_RGB_COLORS, &mut pixeles, std::ptr::null_mut(), 0);
             let previo = SelectObject(dc, mapa);
             let pixeles = pixeles.cast();
-            let l = Lienzo { hwnd, ps, pantalla, mapa, previo, pixeles, dc, ancho: r.right, alto: r.bottom };
+            let l = Lienzo { hwnd, ps, pantalla, mapa, previo, pixeles, dc, entero: r.right, alto: r.bottom, x: 0, ancho: r.right };
             l.rellenar(r, FONDO);
             l
         }
+    }
+
+    /// Desde ahora se pinta en la franja que empieza en `x`.
+    pub fn franja(&mut self, (x, ancho): (i32, i32)) {
+        // SAFETY: el contexto es de este lienzo; no se pide el origen de antes.
+        unsafe { SetViewportOrgEx(self.dc, x, 0, std::ptr::null_mut()) };
+        (self.x, self.ancho) = (x, ancho);
     }
 
     pub fn rellenar(&self, r: RECT, color: u32) {
@@ -165,13 +177,13 @@ impl Lienzo {
         unsafe { GdiFlush() };
         let canal = |c: u32, bits: u32| ((c >> bits) & 0xff) as f32;
         for y in r.top.max(0)..r.bottom.min(self.alto) {
-            for x in r.left.max(0)..r.right.min(self.ancho) {
+            for x in r.left.max(-self.x)..r.right.min(self.entero - self.x) {
                 let cubre = (0.5 - distancia(x as f32 + 0.5, y as f32 + 0.5)).clamp(0.0, 1.0);
                 if cubre <= 0.0 {
                     continue;
                 }
                 // SAFETY: `x` e `y` están dentro del mapa, que vive tanto como el lienzo.
-                let p = unsafe { &mut *self.pixeles.add((y * self.ancho + x) as usize) };
+                let p = unsafe { &mut *self.pixeles.add((y * self.entero + self.x + x) as usize) };
                 let mezcla = |del_color, del_pixel| {
                     let (nuevo, viejo) = (canal(color, del_color), canal(*p, del_pixel));
                     ((viejo + (nuevo - viejo) * cubre).round() as u32) << del_pixel
@@ -192,11 +204,16 @@ impl Lienzo {
 
     /// Trazos en una cuadrícula de 20 x 20 colocada en `r`.
     pub fn trazos(&self, r: RECT, lineas: &[Linea], color: u32) {
+        self.trazos_de(r, lineas, 2.0, color);
+    }
+
+    /// Lo mismo, eligiendo el grosor; también va en cuadros.
+    pub fn trazos_de(&self, r: RECT, lineas: &[Linea], grosor: f32, color: u32) {
         let e = (r.right - r.left) as f32 / 20.0;
         let (ox, oy) = (r.left as f32, r.top as f32);
         self.forma(r, color, |x, y| {
             let p = ((x - ox) / e, (y - oy) / e);
-            (lineas.iter().map(|t| a_trazo(p, t)).fold(f32::MAX, f32::min) - 1.0) * e
+            (lineas.iter().map(|t| a_trazo(p, t)).fold(f32::MAX, f32::min) - grosor / 2.0) * e
         });
     }
 
@@ -282,9 +299,10 @@ impl Lienzo {
 
 impl Drop for Lienzo {
     fn drop(&mut self) {
+        self.franja((0, self.entero));
         // SAFETY: libera exactamente lo creado en `nuevo`.
         unsafe {
-            BitBlt(self.pantalla, 0, 0, self.ancho, self.alto, self.dc, 0, 0, SRCCOPY);
+            BitBlt(self.pantalla, 0, 0, self.entero, self.alto, self.dc, 0, 0, SRCCOPY);
             SelectObject(self.dc, self.previo);
             DeleteObject(self.mapa);
             DeleteDC(self.dc);

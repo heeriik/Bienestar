@@ -25,9 +25,21 @@ empaqueta. Hay que añadirlo una vez en cada PC, en una consola de administrador
 El `.exe` suelto se actualiza abriendo el nuevo desde otra carpeta: cierra el anterior. No
 hace falta tener los dos; si abres uno, se cierra el otro.
 
-## Uso
+## La ventana
 
-1. Pulsa «Elegir apps», marca una o varias y ponles un límite.
+- El menú de la izquierda lleva a Hoy, Historial, Límites, Contador y Ajustes.
+- Se puede agrandar, y se abre como la dejaste. Con sitio, el círculo y las barras van al
+  lado de la lista de apps; si es estrecha, encima.
+- Al cerrarla, Bienestar sigue en segundo plano. Para salir del todo, clic derecho en su
+  icono, junto al reloj.
+- Con el teclado: Tab va de una cosa a otra, Intro la abre y Esc vuelve atrás. En el menú
+  también valen ↑ ↓.
+
+## Límites
+
+1. En «Límites», pulsa «Elegir apps» (o «Poner un límite a otra app», si ya tienes alguno),
+   marca una o varias y ponles un límite. También puedes pulsar una app en «Hoy» o en
+   «Historial».
 2. El tiempo se pone como en un reloj digital, horas : minutos. Pulsa las horas o los
    minutos y escribe el número, o usa sus flechas. Con el teclado: ← → cambia de parte
    y ↑ ↓ sube o baja.
@@ -50,16 +62,19 @@ hace falta tener los dos; si abres uno, se cierra el otro.
 - League of Legends: una partida empezada nunca se corta. Al acabar, el cliente se
   cierra en 1 minuto. En otros juegos la pausa no sabe si estás en partida.
 
-## Historial
+«Límites» los enseña todos juntos, con lo que llevas gastado de cada uno; arriba, el que está
+más cerca de acabarse. Pulsa uno para cambiarlo o quitarlo.
 
-- La pantalla de inicio reparte el día entre tus apps en un círculo. Pasa el ratón por un
-  trozo, o por su nombre, para ver su tiempo.
+## Hoy e historial
+
+- «Hoy» reparte el día entre tus apps en un círculo. Pasa el ratón por un trozo, o por una
+  app, para ver su tiempo.
 - En «Historial» hay una barra por día. Pulsa una para ver qué usaste ese día, o «Semana»
   para ver la semana entera. Con las flechas, o con ← →, vas a otras semanas o días.
 - Se guarda solo, también con el contador oculto. Bienestar solo cuenta mientras está
-  abierta: marca «Abrir al encender el PC» para no perder ningún día. Si está instalada,
-  también sale en Configuración > Aplicaciones > Inicio; si la desactivas ahí, solo se
-  puede volver a activar ahí.
+  abierta: activa «Abrir al encender el PC», en «Ajustes», para no perder ningún día. Si
+  está instalada, también sale en Configuración > Aplicaciones > Inicio; si la desactivas
+  ahí, solo se puede volver a activar ahí.
 
 ## Widget
 
@@ -72,7 +87,7 @@ hace falta tener los dos; si abres uno, se cierra el otro.
 
 ## Contador flotante
 
-- En «Contador flotante» eliges uno de los ocho sitios de la pantalla. También puedes
+- En «Contador» eliges uno de los ocho sitios de la pantalla. También puedes
   arrastrarlo a donde quieras.
 - Si lo quitas, Bienestar sigue contando, avisando y guardando el historial en segundo
   plano. Para abrirla, pulsa su icono junto al reloj de Windows (puede estar en la flecha ^)
@@ -83,7 +98,8 @@ hace falta tener los dos; si abres uno, se cierra el otro.
 
 - **Instalada:** Configuración > Aplicaciones > Aplicaciones instaladas > Bienestar >
   Desinstalar. Se van el programa, el widget y el arranque.
-- **Suelta:** desmarca «Abrir al encender el PC», sal desde el menú y borra el `.exe`.
+- **Suelta:** desactiva «Abrir al encender el PC», en «Ajustes», sal desde el menú y borra el
+  `.exe`.
 
 Tus datos se quedan en `%LOCALAPPDATA%\Bienestar`, y solo están ahí, en tu PC. Si no los
 quieres, borra esa carpeta: `datos.ini` tiene tus límites y lo de hoy, y `historial.txt`,
@@ -126,7 +142,8 @@ El número de versión se cambia en `Cargo.toml`.
 - `src/sitio.rs`: los sitios del contador.
 - `src/tarjeta.rs` y `src/tarjeta.json`: lo que enseña el widget.
 - `src/datos.rs`: guardado.
-- `src/ventana/`: panel, contador, widget, avisos, dibujo, sonido, vídeo y procesos.
+- `src/ventana/`: contador, widget, avisos, dibujo, sonido, vídeo y procesos. La ventana
+  principal es `panel.rs`, y en `panel/` está cada una de sus pantallas.
 - `paquete/`: la ficha de la app para Windows, sus iconos y el instalador. Los iconos se
   dibujan con `imagenes.py` (Python con Pillow). Lo que trae `traer-herramientas.ps1` es de
   Microsoft, con sus propias condiciones, y no está en el repositorio.

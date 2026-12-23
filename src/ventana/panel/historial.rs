@@ -1,4 +1,5 @@
-//! El historial: una semana en barras y las apps del día elegido, o de la semana entera.
+//! El historial: una semana en barras y las apps del día elegido, o de la semana entera, al
+//! lado si caben.
 
 use super::*;
 use bienestar::{
@@ -7,8 +8,9 @@ use bienestar::{
     historial::{juntar, Usos},
 };
 
-/// Alto de las barras, y de la franja de encima, donde se lee cuánto es una.
-const BARRAS: i32 = 132;
+/// Lo menos y lo más que miden de alto las barras, según lo que mida la ventana.
+const BARRAS: (i32, i32) = (132, 280);
+/// Alto de la franja de encima, donde se lee cuánto es una.
 const FRANJA: i32 = 28;
 /// Hueco a la derecha para lo que vale cada línea.
 const EJE: i32 = 52;
@@ -18,9 +20,7 @@ const FILA: i32 = 48;
 type Uso = (u32, String, String, String);
 
 impl Panel {
-    pub(super) fn pintar_historial(&mut self, l: &Lienzo) {
-        let util = l.ancho - 2 * px(M);
-        let arriba = px(64);
+    pub(super) fn pintar_historial(&mut self, l: &mut Lienzo) {
         let lunes = lunes_de(self.dia);
         let datos = con_registro(|r| {
             let semana: [Usos; 7] = std::array::from_fn(|i| r.usos(lunes + i as i64));
@@ -39,7 +39,9 @@ impl Panel {
         });
         let Some(((primero, hoy), totales, total, lista)) = datos else { return };
 
-        let mut y = arriba + px(4) - self.desplazado;
+        let c = Columnas::nuevas(l, (l.ancho - 2 * px(M)) * 54 / 100, self.desplazado);
+        let y = c.primera(l);
+        let util = l.ancho - 2 * px(M);
         let dias = totales.iter().filter(|t| **t > 0).count() as u32;
         let debajo = match dias {
             _ if !self.por_semana => dia_titulo(self.dia, hoy),
@@ -49,13 +51,15 @@ impl Panel {
         };
         l.texto(&duracion(f64::from(total)), 36, true, TEXTO, rect(px(M), y, util, px(48)), LINEA);
         l.texto(&debajo, 14, false, TENUE, rect(px(M), y + px(48), util, px(20)), LINEA);
-        y = self.pintar_barras(l, y + px(76), &totales, (primero, hoy));
-        y = self.pintar_semana(l, y + px(4), (primero, hoy)) + px(12);
+        let de_alto = if c.dos.is_some() { (l.alto - px(270)).clamp(px(BARRAS.0), px(BARRAS.1)) } else { px(BARRAS.0) };
+        let y = self.pintar_barras(l, y + px(76), de_alto, &totales, (primero, hoy));
+        let y = self.pintar_semana(l, y + px(4), (primero, hoy)) + px(12);
 
+        let mut y = c.segunda(l, y);
         let mut notas = Vec::new();
         if lista.is_empty() {
             let t = if total == 0 { "No se usó ninguna app." } else { "Ninguna app llegó a 1 minuto." };
-            l.texto(t, 14, false, TENUE, rect(px(M), y, util, px(24)), LINEA);
+            l.texto(t, 14, false, TENUE, rect(px(M), y, l.ancho - 2 * px(M), px(24)), LINEA);
             y += px(32);
         } else {
             notas.push("Pulsa una app para ponerle un límite.".to_string());
@@ -64,13 +68,13 @@ impl Panel {
             notas.push(format!("Hay datos desde el {}.", dia_largo(primero, hoy)));
         }
         if !self.con_windows {
-            let t = "Bienestar solo cuenta mientras está abierta. Para no perder ningún día, marca «Abrir al encender el PC» en la \
-                     pantalla de inicio.";
+            let t = "Bienestar solo cuenta mientras está abierta. Para no perder ningún día, activa «Abrir al encender el PC» en \
+                     Ajustes.";
             notas.push(t.into());
         }
         for uso in lista {
             // Solo se dibujan (y se cargan los iconos de) las que se ven.
-            if y + px(FILA) > arriba && y < l.alto {
+            if y + px(FILA) > px(ARRIBA) && y < l.alto {
                 self.fila_uso(l, y, uso);
             }
             y += px(FILA);
@@ -80,8 +84,9 @@ impl Panel {
             y = nota(l, y, &t, TENUE);
         }
 
-        self.cabecera(l, "Historial", arriba, Pantalla::Hoy);
-        self.medir_lista(l, arriba, y + px(10));
+        c.acabar(l);
+        self.cabecera(l, "Historial", px(ARRIBA));
+        self.medir_lista(l, px(ARRIBA), y + px(10));
         let caja = rect(l.ancho - px(M + 152), px(18), px(152), px(32));
         l.redondo(caja, 8, SUPERFICIE);
         for (x, t, semana) in [(0, "Día", false), (76, "Semana", true)] {
@@ -96,14 +101,15 @@ impl Panel {
     }
 
     /// Una barra por día. Al pulsarla se elige; con el ratón encima se lee cuánto es.
-    fn pintar_barras(&mut self, l: &Lienzo, y: i32, totales: &[u32; 7], (primero, hoy): (i64, i64)) -> i32 {
+    fn pintar_barras(&mut self, l: &Lienzo, y: i32, de_alto: i32, totales: &[u32; 7], (primero, hoy): (i64, i64)) -> i32 {
         let lunes = lunes_de(self.dia);
         let (izquierda, derecha) = (px(M), l.ancho - px(M));
         let ancho = (derecha - izquierda - px(EJE)) / 7;
-        let (techo, suelo) = (y + px(FRANJA), y + px(FRANJA + BARRAS));
+        let techo = y + px(FRANJA);
+        let suelo = techo + de_alto;
         let maximo = totales.iter().copied().max().unwrap_or(0);
         let (paso, lineas) = eje(maximo);
-        let alto = |s: u32| (i64::from(px(BARRAS)) * i64::from(s) / i64::from(paso * lineas)) as i32;
+        let alto = |s: u32| (i64::from(de_alto) * i64::from(s) / i64::from(paso * lineas)) as i32;
         for i in (1..=lineas).filter(|_| maximo > 0) {
             let y = suelo - alto(paso * i);
             l.rellenar(rect(izquierda, y, 7 * ancho, 1), SUPERFICIE);

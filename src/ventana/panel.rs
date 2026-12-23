@@ -1,36 +1,42 @@
-//! La ventana principal: lo usado hoy, elegir apps, ponerles límite y elegir la alarma. En
-//! `panel/` están el círculo de hoy, el historial y el sitio del contador.
+//! La ventana principal: el menú a la izquierda y, a la derecha, la sección elegida. En
+//! `panel/` está lo que enseña cada una.
 //! Cada cosa pulsable se apunta en `zonas` al pintarla.
 
+mod ajustes;
 mod circulo;
 mod contador;
 mod historial;
+mod hoy;
+mod limite;
+mod limites;
+mod menu;
 
 use super::{
     apps,
     apps::Ficha,
     aviso,
-    contador::{con_registro, guardar, lugar, poner_en, punto, ver, Lugar},
+    contador::{con_registro, guardar, lugar, poner_en, punto, recordar_ventana, ver, ventana_guardada, Lugar},
     estilo_moderno, inicio, instancia,
     pintar::*,
     procesos::texto_de,
     px, registrar_clase, sonido, w, NADIE,
 };
 use bienestar::{
-    alarma::{es_propia, es_video, nombre, SONIDOS, VIDEOS},
-    fechas::lunes_de,
-    registro::{duracion, App, Limite, Modo, LOL},
+    alarma::{es_propia, SONIDOS, VIDEOS},
+    datos::Ventana,
+    registro::{duracion, App, Limite, Modo},
     reloj::{Parte, Reloj},
     sitio::Sitio,
 };
 use circulo::Circulo;
+use menu::SECCIONES;
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::Path,
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
         InvalidateRect, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK,
     },
@@ -52,9 +58,19 @@ use windows_sys::Win32::{
 };
 
 const CLASE: &str = "Bienestar.Panel";
-const ANCHO: i32 = 440;
-const ALTO: i32 = 720;
+const ESTILO: u32 = WS_OVERLAPPEDWINDOW;
+/// Lo que mide por dentro la primera vez que se abre, y lo menos que puede medir.
+const TAMANO: (i32, i32) = (1000, 700);
+const MINIMO: (i32, i32) = (500, 480);
+/// Lo más que se estira el contenido, y desde qué ancho va en dos columnas.
+const TOPE: i32 = 1000;
+const DOS_COLUMNAS: i32 = 740;
+/// Lo que mide la primera de las dos, y lo que las separa.
+const PRIMERA: i32 = 300;
+const HUECO: i32 = 40;
+/// Margen a los lados, y alto de la cabecera y de la barra de abajo.
 const M: i32 = 24;
+const ARRIBA: i32 = 64;
 const PIE: i32 = 76;
 const LINEA: u32 = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS;
 
@@ -66,12 +82,16 @@ const ABRIR_PRUEBA: usize = 1;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pantalla {
+    // Las secciones del menú.
     Hoy,
+    Historial,
+    Limites,
+    Contador,
+    Ajustes,
+    // Las que se abren desde ellas.
     Elegir,
     Limite,
     Alarma,
-    Historial,
-    Contador,
 }
 
 /// Los tres tiempos que se pueden poner: el límite, lo que dura la pausa y cada
@@ -86,6 +106,8 @@ enum Cual {
 #[derive(Clone, PartialEq)]
 enum Accion {
     Ir(Pantalla),
+    /// A la pantalla de la que se vino.
+    Volver,
     Editar(String),
     Marcar(String),
     Continuar,
@@ -127,6 +149,8 @@ struct Barra {
 }
 
 struct Panel {
+    /// Lo que ocupa el menú.
+    menu: i32,
     pantalla: Pantalla,
     /// De dónde se vino al límite, para volver ahí.
     anterior: Pantalla,
@@ -160,31 +184,7 @@ struct Panel {
     dia: i64,
     por_semana: bool,
     con_windows: bool,
-    primera_vez: bool,
 }
-
-/// Medidas de un reloj, a 100 % de escala.
-struct Esfera {
-    /// Ancho de la caja de las horas o de los minutos, con sus flechas.
-    caja: i32,
-    alto: i32,
-    flechas: i32,
-    /// Ancho de los dos puntos.
-    puntos: i32,
-    /// Tamaño de letra de las cifras y alto de su línea.
-    cifras: i32,
-    alto_cifras: i32,
-    unidades: [&'static str; 2],
-}
-
-impl Esfera {
-    fn ancho(&self) -> i32 {
-        px(2 * self.caja + self.puntos)
-    }
-}
-
-const GRANDE: Esfera = Esfera { caja: 136, alto: 80, flechas: 40, puntos: 28, cifras: 38, alto_cifras: 56, unidades: ["horas", "minutos"] };
-const PEQUENO: Esfera = Esfera { caja: 98, alto: 40, flechas: 28, puntos: 18, cifras: 18, alto_cifras: 40, unidades: ["h", "min"] };
 
 fn en_minutos(m: u32) -> String {
     duracion(f64::from(m) * 60.0)
@@ -228,29 +228,37 @@ fn al_frente(v: HWND) {
     }
 }
 
-pub fn abrir(primera_vez: bool) {
+/// Lo que mide la ventana entera para que por dentro mida esto.
+fn con_marco((ancho, alto): (i32, i32)) -> (i32, i32) {
+    let mut r = rect(0, 0, px(ancho), px(alto));
+    // SAFETY: `r` vive durante la llamada.
+    unsafe { AdjustWindowRectEx(&mut r, ESTILO, 0, 0) };
+    (r.right - r.left, r.bottom - r.top)
+}
+
+pub fn abrir() {
     if !VENTANA.get().is_null() {
         // SAFETY: igual que en `refrescar`.
         unsafe {
-            ShowWindow(VENTANA.get(), SW_RESTORE);
+            if IsIconic(VENTANA.get()) != 0 {
+                ShowWindow(VENTANA.get(), SW_RESTORE);
+            }
         }
         al_frente(VENTANA.get());
         return;
     }
     let (clase, titulo) = (w(CLASE), w("Bienestar"));
-    let estilo = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     // SAFETY: cadenas válidas, salidas válidas y ventana propia.
     unsafe {
         let mut z: RECT = std::mem::zeroed();
         SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut z).cast(), 0);
-        let mut r = rect(0, 0, px(ANCHO), px(ALTO));
-        AdjustWindowRectEx(&mut r, estilo, 0, 0);
-        let (ancho, alto) = (r.right - r.left, (r.bottom - r.top).min(z.bottom - z.top - px(16)));
+        let (ancho, alto) = con_marco(TAMANO);
+        let (ancho, alto) = (ancho.min(z.right - z.left - px(16)), alto.min(z.bottom - z.top - px(16)));
         let v = CreateWindowExW(
             0,
             clase.as_ptr(),
             titulo.as_ptr(),
-            estilo,
+            ESTILO,
             z.left + (z.right - z.left - ancho) / 2,
             z.top + (z.bottom - z.top - alto) / 2,
             ancho,
@@ -264,7 +272,9 @@ pub fn abrir(primera_vez: bool) {
             return;
         }
         estilo_moderno(v);
+        let como = colocar(v);
         PANEL.set(Some(Panel {
+            menu: 0,
             pantalla: Pantalla::Hoy,
             anterior: Pantalla::Hoy,
             desplazado: 0,
@@ -288,22 +298,53 @@ pub fn abrir(primera_vez: bool) {
             circulo: Circulo::default(),
             dia: 0,
             por_semana: false,
-            con_windows: primera_vez || inicio::activado(),
-            primera_vez,
+            con_windows: inicio::activado(),
         }));
         VENTANA.set(v);
-        ShowWindow(v, SW_SHOW);
+        ShowWindow(v, como);
         al_frente(v);
     }
 }
 
-/// La abre en una pantalla concreta.
+/// La pone donde y como se dejó. Si eso ya no está a la vista, Windows la acerca. Devuelve
+/// cómo hay que enseñarla.
+fn colocar(v: HWND) -> SHOW_WINDOW_CMD {
+    let Some(Ventana { bordes: [left, top, right, bottom], maximizada }) = ventana_guardada() else { return SW_SHOW };
+    // SAFETY: estructura con su tamaño puesto; la ventana sigue sin verse.
+    unsafe {
+        let p = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            showCmd: SW_HIDE as u32,
+            rcNormalPosition: RECT { left, top, right, bottom },
+            ..std::mem::zeroed()
+        };
+        SetWindowPlacement(v, &p);
+    }
+    if maximizada { SW_SHOWMAXIMIZED } else { SW_SHOW }
+}
+
+/// Apunta cómo está, para la próxima vez.
+fn recordar(v: HWND) {
+    if v != VENTANA.get() {
+        return; // todavía se está creando
+    }
+    // SAFETY: estructura con su tamaño puesto.
+    let p = unsafe {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..std::mem::zeroed() };
+        GetWindowPlacement(v, &mut p);
+        p
+    };
+    if p.showCmd != SW_SHOWMINIMIZED as u32 {
+        let r = p.rcNormalPosition;
+        let bordes = [r.left, r.top, r.right, r.bottom];
+        recordar_ventana(Ventana { bordes, maximizada: p.showCmd == SW_SHOWMAXIMIZED as u32 });
+    }
+}
+
+/// La abre en una sección concreta.
 pub fn abrir_en(p: Pantalla) {
-    abrir(false);
-    con(|x| {
-        x.hacer(Accion::Ir(Pantalla::Hoy));
-        x.hacer(Accion::Ir(p));
-    });
+    abrir();
+    con(|x| x.hacer(Accion::Ir(p)));
     refrescar();
 }
 
@@ -315,6 +356,47 @@ fn dentro(r: &RECT, (x, y): (i32, i32)) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
+/// De la franja donde se pinta a la ventana, que es donde está el ratón.
+fn en_ventana(l: &Lienzo, r: RECT) -> RECT {
+    RECT { left: r.left + l.x, right: r.right + l.x, ..r }
+}
+
+/// El contenido en dos columnas, si caben: la primera se queda quieta y la segunda se
+/// desplaza. Si no, van una debajo de otra y se mueve todo.
+struct Columnas {
+    entera: (i32, i32),
+    dos: Option<[(i32, i32); 2]>,
+    desplazado: i32,
+}
+
+impl Columnas {
+    /// `primera` es lo que mide la de la izquierda. Cada una lleva sus márgenes, así que
+    /// dentro se pinta igual que cuando solo hay una.
+    fn nuevas(l: &Lienzo, primera: i32, desplazado: i32) -> Columnas {
+        let aparte = primera + px(HUECO);
+        let dos = [(l.x, primera + 2 * px(M)), (l.x + aparte, l.ancho - aparte)];
+        Columnas { entera: (l.x, l.ancho), dos: (l.ancho >= px(DOS_COLUMNAS)).then_some(dos), desplazado }
+    }
+
+    /// Se pone con la primera. Devuelve a qué altura empieza.
+    fn primera(&self, l: &mut Lienzo) -> i32 {
+        let Some([una, _]) = self.dos else { return px(ARRIBA + 4) - self.desplazado };
+        l.franja(una);
+        px(ARRIBA + 4)
+    }
+
+    /// Pasa a la segunda. `y` es donde seguiría si solo hubiera una.
+    fn segunda(&self, l: &mut Lienzo, y: i32) -> i32 {
+        let Some([_, otra]) = self.dos else { return y };
+        l.franja(otra);
+        px(ARRIBA + 4) - self.desplazado
+    }
+
+    fn acabar(&self, l: &mut Lienzo) {
+        l.franja(self.entera);
+    }
+}
+
 /// Un párrafo pequeño. Devuelve dónde empieza el siguiente.
 fn nota(l: &Lienzo, y: i32, t: &str, color: u32) -> i32 {
     let util = l.ancho - 2 * px(M);
@@ -323,27 +405,13 @@ fn nota(l: &Lienzo, y: i32, t: &str, color: u32) -> i32 {
     r.bottom + px(6)
 }
 
-/// Apps conocidas y del menú Inicio: primero las usadas hoy, luego por nombre.
-fn catalogo() -> Vec<(String, Ficha)> {
-    let mut todas: BTreeMap<String, Ficha> = apps::instaladas();
-    let mut hoy = BTreeMap::new();
-    con_registro(|r| {
-        for (clave, a) in &r.apps {
-            hoy.insert(clave.clone(), a.hoy as i64);
-            let f = Ficha { nombre: a.nombre.clone(), icono: a.icono.clone() };
-            // Para el icono es mejor el programa que se vio en marcha que su acceso directo.
-            let e = todas.entry(clave.clone()).or_insert_with(|| f.clone());
-            if !f.icono.is_empty() {
-                e.icono = f.icono;
-            }
-        }
-    });
-    let mut v: Vec<_> = todas.into_iter().collect();
-    v.sort_by_cached_key(|(c, f)| (-hoy.get(c).copied().unwrap_or(0) / 60, f.nombre.to_lowercase()));
-    v
-}
-
 impl Panel {
+    /// La sección del menú en la que se está.
+    fn seccion(&self) -> Pantalla {
+        let p = if matches!(self.pantalla, Pantalla::Limite | Pantalla::Alarma) { self.anterior } else { self.pantalla };
+        if p == Pantalla::Elegir { Pantalla::Limites } else { p }
+    }
+
     fn ir(&mut self, p: Pantalla) {
         if self.pantalla == Pantalla::Alarma {
             // Se calla lo que se estuviera probando.
@@ -406,16 +474,20 @@ impl Panel {
     fn hacer(&mut self, a: Accion) {
         match a {
             Accion::Ir(p) => {
-                if self.pantalla == Pantalla::Hoy && p == Pantalla::Elegir {
-                    self.catalogo = catalogo();
-                    self.elegidas.clear();
-                    self.buscar.clear();
-                }
-                if self.pantalla == Pantalla::Hoy && p == Pantalla::Historial {
-                    self.ver_dia(con_registro(|r| r.dias().1).unwrap_or(0), false);
+                match p {
+                    Pantalla::Historial => self.ver_dia(con_registro(|r| r.dias().1).unwrap_or(0), false),
+                    Pantalla::Elegir => self.empezar_a_elegir(),
+                    // Se puede haber cambiado en la Configuración de Windows.
+                    Pantalla::Ajustes => self.con_windows = inicio::activado(),
+                    _ => {}
                 }
                 self.ir(p);
             }
+            Accion::Volver => self.ir(match self.pantalla {
+                Pantalla::Limite => self.anterior,
+                Pantalla::Alarma => Pantalla::Limite,
+                _ => self.seccion(),
+            }),
             Accion::Editar(clave) => {
                 self.elegidas = BTreeSet::from([clave]);
                 self.editar(self.pantalla);
@@ -493,14 +565,11 @@ impl Panel {
             n
         });
         guardar();
-        if std::mem::take(&mut self.primera_vez) {
-            self.con_windows = inicio::poner(self.con_windows);
-        }
         if esperan.unwrap_or(0) > 0 {
             let t = "Hoy el límite ya está en marcha, así que este cambio lo afloja y entra a las 00:00.";
             aviso::mostrar(None, "Guardado para mañana", t, TEXTO, 8);
         }
-        self.ir(if self.anterior == Pantalla::Historial { Pantalla::Historial } else { Pantalla::Hoy });
+        self.ir(self.seccion());
     }
 
     fn encima(&self) -> Option<Accion> {
@@ -515,6 +584,7 @@ impl Panel {
         if self.foco.as_ref() == Some(&a) {
             l.contorno(rect(r.left - px(3), r.top - px(3), r.right - r.left + px(6), r.bottom - r.top + px(6)), radio + 3, 2, TEXTO);
         }
+        let r = en_ventana(l, r);
         self.zonas.push((r, a));
         self.raton.is_some_and(|p| dentro(&r, p))
     }
@@ -547,35 +617,69 @@ impl Panel {
         }
     }
 
-    /// Título con flecha para volver. Tapa lo que se haya desplazado por debajo.
-    fn cabecera(&mut self, l: &Lienzo, t: &str, alto: i32, volver: Pantalla) {
-        l.rellenar(rect(0, 0, l.ancho, alto), FONDO);
-        self.tapar(0, alto);
-        let r = rect(px(M - 8), px(16), px(36), px(36));
-        if self.zona(l, r, 8, Accion::Ir(volver)) {
+    /// Una opción con su interruptor. Devuelve dónde acaba.
+    fn fila_interruptor(&mut self, l: &Lienzo, y: i32, titulo: &str, detalle: &str, si: bool, a: Accion) -> i32 {
+        let r = rect(px(M - 12), y, l.ancho - 2 * px(M - 12), px(if detalle.is_empty() { 48 } else { 60 }));
+        if self.zona(l, r, 8, a) {
             l.redondo(r, 8, SUPERFICIE);
         }
-        let f = rect(r.left + px(8), r.top + px(8), px(20), px(20));
-        l.trazos(f, &[((12.5, 4.0), (6.5, 10.0)), ((6.5, 10.0), (12.5, 16.0))], TEXTO);
-        l.texto(t, 18, true, TEXTO, rect(r.right + px(8), r.top, l.ancho - r.right - px(M + 8), r.bottom - r.top), LINEA);
+        let boton = rect(l.ancho - px(M + 40), (r.top + r.bottom - px(20)) / 2, px(40), px(20));
+        let bola = |x| rect(boton.left + px(x), boton.top + px(4), px(12), px(12));
+        if si {
+            l.redondo(boton, 10, ACENTO);
+            l.redondo(bola(24), 6, FONDO);
+        } else {
+            l.contorno(boton, 10, 2, TENUE);
+            l.redondo(bola(4), 6, TENUE);
+        }
+        let dentro = RECT { left: px(M), right: boton.left - px(16), ..r };
+        if detalle.is_empty() {
+            l.texto(titulo, 14, true, TEXTO, dentro, LINEA);
+        } else {
+            l.texto(titulo, 14, true, TEXTO, RECT { top: y + px(10), bottom: y + px(30), ..dentro }, LINEA);
+            l.texto(detalle, 13, false, TENUE, RECT { top: y + px(31), bottom: y + px(49), ..dentro }, LINEA);
+        }
+        r.bottom
     }
 
+    /// El título, con flecha para volver si la pantalla sale de otra. Tapa lo que se haya
+    /// desplazado por debajo.
+    fn cabecera(&mut self, l: &Lienzo, t: &str, alto: i32) {
+        l.rellenar(rect(0, 0, l.ancho, alto), FONDO);
+        self.tapar(0, alto);
+        let mut x = px(M);
+        if self.pantalla != self.seccion() {
+            let r = rect(px(M - 8), px(16), px(36), px(36));
+            if self.zona(l, r, 8, Accion::Volver) {
+                l.redondo(r, 8, SUPERFICIE);
+            }
+            let f = rect(r.left + px(8), r.top + px(8), px(20), px(20));
+            l.trazos(f, &[((12.5, 4.0), (6.5, 10.0)), ((6.5, 10.0), (12.5, 16.0))], TEXTO);
+            x = r.right + px(8);
+        }
+        l.texto(t, 20, true, TEXTO, rect(x, px(16), l.ancho - x - px(M), px(36)), LINEA);
+    }
+
+    /// La barra de abajo, de lado a lado. Devuelve dónde van sus botones.
     fn pie(&mut self, l: &Lienzo) -> i32 {
         let y = l.alto - px(PIE);
-        l.rellenar(rect(0, y, l.ancho, px(PIE)), FONDO);
-        l.rellenar(rect(0, y, l.ancho, 1), BORDE);
+        let r = rect(self.menu - l.x, y, l.entero - self.menu, px(PIE));
+        l.rellenar(r, FONDO);
+        l.rellenar(RECT { bottom: y + 1, ..r }, BORDE);
         self.tapar(y, l.alto);
         y + px(19)
     }
 
-    /// El historial y el contador no llevan botones abajo.
+    /// Solo la llevan las pantallas donde se elige algo.
     fn alto_pie(&self) -> i32 {
-        if matches!(self.pantalla, Pantalla::Historial | Pantalla::Contador) { 0 } else { px(PIE) }
+        if self.pantalla == self.seccion() { 0 } else { px(PIE) }
     }
 
-    /// Lo que quede debajo de la cabecera o del pie no se puede pulsar.
+    /// Lo que quede debajo de la cabecera o del pie no se puede pulsar, ni se llega a ello con el
+    /// teclado. El menú no cuenta.
     fn tapar(&mut self, desde: i32, hasta: i32) {
-        for (r, _) in &mut self.zonas {
+        let menu = self.menu;
+        for (r, _) in self.zonas.iter_mut().filter(|(r, _)| r.left >= menu) {
             if desde == 0 {
                 r.top = r.top.max(hasta);
             } else {
@@ -601,9 +705,10 @@ impl Panel {
         let largo = (alto * alto / (alto + self.sobra)).max(px(40));
         let y = desde + (alto - largo) * self.desplazado / self.sobra;
         self.barra = Barra { desde, alto, y, largo };
-        let activa = self.agarre.is_some() || self.raton.is_some_and(|p| self.en_barra(l.ancho, p));
+        let activa = self.agarre.is_some() || self.raton.is_some_and(|p| self.en_barra(l.entero, p));
         let (ancho, color) = if activa { (px(8), TENUE) } else { (px(4), BORDE) };
-        l.redondo(rect(l.ancho - ancho - px(3), y + px(3), ancho, largo - px(6)), 4, color);
+        // Va en el borde de la ventana, aunque el contenido no llegue hasta ahí.
+        l.redondo(rect(l.entero - l.x - ancho - px(3), y + px(3), ancho, largo - px(6)), 4, color);
     }
 
     /// La zona que se puede agarrar es más ancha que la barra que se ve.
@@ -648,391 +753,25 @@ impl Panel {
         }
     }
 
-    fn pintar(&mut self, l: &Lienzo) {
+    fn pintar(&mut self, l: &mut Lienzo) {
         self.zonas.clear();
         self.circulo = Circulo::default();
+        self.menu = self.pintar_menu(l);
+        // Si sobra sitio, el contenido se queda en el centro sin estirarse más.
+        let hueco = l.entero - self.menu;
+        let ancho = hueco.min(px(TOPE));
+        l.franja((self.menu + (hueco - ancho) / 2, ancho));
         match self.pantalla {
             Pantalla::Hoy => self.pintar_hoy(l),
+            Pantalla::Historial => self.pintar_historial(l),
+            Pantalla::Limites => self.pintar_limites(l),
+            Pantalla::Contador => self.pintar_contador(l),
+            Pantalla::Ajustes => self.pintar_ajustes(l),
             Pantalla::Elegir => self.pintar_elegir(l),
             Pantalla::Limite => self.pintar_limite(l),
             Pantalla::Alarma => self.pintar_alarma(l),
-            Pantalla::Historial => self.pintar_historial(l),
-            Pantalla::Contador => self.pintar_contador(l),
         }
-    }
-
-    /// Una fila que lleva a otra pantalla. Devuelve dónde acaba.
-    fn fila_ir(&mut self, l: &Lienzo, y: i32, titulo: &str, detalle: &str, p: Pantalla) -> i32 {
-        let util = l.ancho - 2 * px(M);
-        let r = rect(px(M - 12), y, util + px(24), px(52));
-        let encima = self.zona(l, r, 8, Accion::Ir(p));
-        if encima {
-            l.redondo(r, 8, SUPERFICIE);
-        }
-        l.texto(titulo, 14, true, TEXTO, rect(px(M), y + px(6), util - px(32), px(20)), LINEA);
-        l.texto(detalle, 13, false, TENUE, rect(px(M), y + px(27), util - px(32), px(18)), LINEA);
-        l.trazos(rect(l.ancho - px(M + 16), y + px(18), px(16), px(16)), &DERECHA, if encima { TEXTO } else { TENUE });
-        y + px(52)
-    }
-
-    fn pintar_hoy(&mut self, l: &Lienzo) {
-        let util = l.ancho - 2 * px(M);
-        let Some((semana, mut lista)) = con_registro(|r| {
-            let hoy = r.dias().1;
-            let semana: u32 = (lunes_de(hoy)..=hoy).flat_map(|d| r.usos(d).into_values()).sum();
-            let v = r.apps.iter().filter(|(_, a)| a.limite.is_some() || a.hoy >= 60.0);
-            let v = v.map(|(c, a)| (c.clone(), a.clone(), r.estado(c)));
-            (semana, v.collect::<Vec<_>>())
-        }) else {
-            return;
-        };
-        let mut y = self.pintar_circulo(l, px(14) - self.desplazado) + px(12);
-        let t = format!("Esta semana, {}", duracion(f64::from(semana)));
-        y = self.fila_ir(l, y, "Historial", &t, Pantalla::Historial);
-        let donde = lugar().map_or("", |g| g.resumen());
-        y = self.fila_ir(l, y, "Contador flotante", donde, Pantalla::Contador) + px(16);
-
-        lista.sort_by(|a, b| b.1.hoy.total_cmp(&a.1.hoy));
-        let (con_limite, sin_limite): (Vec<_>, Vec<_>) = lista.into_iter().partition(|(_, a, _)| a.limite.is_some());
-        if con_limite.is_empty() {
-            let t = "Elige las apps en las que se te va el tiempo y ponles un límite diario. Al llegar, te avisa o las pausa.";
-            l.texto(t, 14, false, TENUE, rect(px(M), y, util, px(64)), DT_WORDBREAK);
-            y += px(64);
-        }
-        for (titulo, grupo) in [("Con límite", con_limite), ("Sin límite", sin_limite)] {
-            if grupo.is_empty() {
-                continue;
-            }
-            l.texto(titulo, 13, false, TENUE, rect(px(M), y, util, px(20)), LINEA);
-            y += px(26);
-            for (clave, a, (estado, tono)) in grupo {
-                let alto = px(if a.limite.is_some() { 68 } else { 52 });
-                let r = rect(px(M - 12), y, util + px(24), alto);
-                if self.zona(l, r, 8, Accion::Editar(clave)) {
-                    l.redondo(r, 8, SUPERFICIE);
-                }
-                let (x, derecha) = (px(M + 44), l.ancho - px(M));
-                l.icono(apps::icono(&a.icono), &a.nombre, px(M), y + px(10));
-                let tiempo = match a.limite {
-                    Some(l) => format!("{} de {}", duracion(a.gastado()), duracion(f64::from(l.minutos) * 60.0)),
-                    None => duracion(a.hoy),
-                };
-                let ancho_t = l.medir(&tiempo, 14, false);
-                let linea = rect(x, y + px(if a.limite.is_some() { 8 } else { 16 }), derecha - x, px(20));
-                l.texto(&tiempo, 14, false, TEXTO, linea, LINEA | DT_RIGHT);
-                l.texto(&a.nombre, 14, true, TEXTO, RECT { right: derecha - ancho_t - px(12), ..linea }, LINEA);
-                if let Some(limite) = a.limite {
-                    l.barra(rect(x, y + px(34), derecha - x, px(5)), a.gastado() / (f64::from(limite.minutos) * 60.0), color_barra(tono));
-                    let hoy = if a.con_descansos() && a.hoy - a.tramo >= 60.0 {
-                        format!(" · hoy, {}", duracion(a.hoy))
-                    } else {
-                        String::new()
-                    };
-                    let manana = match a.pendiente {
-                        Some(Some(p)) if p.minutos != limite.minutos => format!(" · mañana, {}", duracion(f64::from(p.minutos) * 60.0)),
-                        Some(Some(p)) if p.modo == Modo::Descanso => format!(" · mañana, pausas de {}", en_minutos(p.pausa)),
-                        Some(Some(p)) if p.modo == Modo::Alarma => format!(" · mañana, alarma cada {}", en_minutos(p.alarma)),
-                        Some(Some(_)) => " · mañana, hasta las 00:00".into(),
-                        Some(None) => " · mañana, sin límite".into(),
-                        None => String::new(),
-                    };
-                    l.texto(&(estado + &hoy + &manana), 13, false, color_texto(tono), rect(x, y + px(42), derecha - x, px(20)), LINEA);
-                }
-                y += alto;
-            }
-            y += px(16);
-        }
-        self.medir_lista(l, 0, y);
-
-        let y = self.pie(l);
-        let r = rect(px(M), y + px(9), px(20), px(20));
-        self.zona(l, rect(r.left, y, px(190), px(38)), 8, Accion::ConWindows);
-        self.casilla(l, r, self.con_windows, false);
-        l.texto("Abrir al encender el PC", 13, false, TENUE, rect(r.right + px(10), y, px(160), px(38)), LINEA);
-        let r = rect(l.ancho - px(M + 130), y, px(130), px(38));
-        self.boton(l, "Elegir apps", r, true, Some(Accion::Ir(Pantalla::Elegir)));
-    }
-
-    fn pintar_elegir(&mut self, l: &Lienzo) {
-        let util = l.ancho - 2 * px(M);
-        let arriba = px(120);
-        let buscado = self.buscar.to_lowercase();
-        let visibles: Vec<(String, Ficha)> =
-            self.catalogo.iter().filter(|(_, f)| f.nombre.to_lowercase().contains(&buscado)).cloned().collect();
-        let limites = con_registro(|r| {
-            let v = r.apps.iter().filter_map(|(c, a)| Some((c.clone(), a.limite?.minutos)));
-            v.collect::<BTreeMap<_, _>>()
-        })
-        .unwrap_or_default();
-
-        let mut y = arriba - self.desplazado;
-        for (clave, f) in visibles {
-            // Solo se dibujan (y se cargan los iconos de) las filas que se ven.
-            if y + px(48) > arriba && y < l.alto - px(PIE) {
-                let r = rect(px(M - 12), y, util + px(24), px(48));
-                if self.zona(l, r, 8, Accion::Marcar(clave.clone())) {
-                    l.redondo(r, 8, SUPERFICIE);
-                }
-                self.casilla(l, rect(px(M), y + px(14), px(20), px(20)), self.elegidas.contains(&clave), false);
-                l.icono(apps::icono(&f.icono), &f.nombre, px(M + 34), y + px(8));
-                let mut nombre = rect(px(M + 78), y, util - px(78), px(48));
-                if let Some(m) = limites.get(&clave) {
-                    let t = duracion(f64::from(*m) * 60.0);
-                    l.texto(&t, 13, false, TENUE, nombre, LINEA | DT_RIGHT);
-                    nombre.right -= l.medir(&t, 13, false) + px(12);
-                }
-                l.texto(&f.nombre, 14, false, TEXTO, nombre, LINEA);
-            }
-            y += px(48);
-        }
-        let t = "¿Falta alguna? Ábrela un momento y aparecerá aquí.";
-        l.texto(t, 13, false, TENUE, rect(px(M), y + px(8), util, px(24)), LINEA);
-        self.cabecera(l, "Elige apps", arriba, Pantalla::Hoy);
-        self.medir_lista(l, arriba, y + px(44));
-        let caja = rect(px(M), px(64), util, px(40));
-        l.redondo(caja, 8, SUPERFICIE);
-        let dentro = rect(caja.left + px(14), caja.top, util - px(28), px(40));
-        if self.buscar.is_empty() {
-            l.texto("Escribe para buscar", 14, false, TENUE, dentro, LINEA);
-        } else {
-            l.texto(&self.buscar, 14, false, TEXTO, dentro, LINEA);
-            let x = (dentro.left + l.medir(&self.buscar, 14, false) + px(1)).min(dentro.right);
-            l.rellenar(rect(x, caja.top + px(11), px(1), px(18)), ACENTO);
-        }
-
-        let y = self.pie(l);
-        let n = self.elegidas.len();
-        let t = match n {
-            0 => "Marca una o varias".into(),
-            1 => "1 elegida".into(),
-            _ => format!("{n} elegidas"),
-        };
-        l.texto(&t, 14, false, TENUE, rect(px(M), y, px(200), px(38)), LINEA);
-        let r = rect(l.ancho - px(M + 130), y, px(130), px(38));
-        self.boton(l, "Continuar", r, true, (n > 0).then_some(Accion::Continuar));
-    }
-
-    fn pintar_limite(&mut self, l: &Lienzo) {
-        let util = l.ancho - 2 * px(M);
-        let arriba = px(64);
-        // Nombre, icono y app (si ya se conoce) de cada elegida.
-        let fichas: Vec<(Ficha, App)> = con_registro(|r| {
-            let una = |c: &String| {
-                let a = r.apps.get(c).cloned().unwrap_or_default();
-                let f = self.catalogo.iter().find(|(k, _)| k == c).map(|(_, f)| f.clone());
-                (f.unwrap_or(Ficha { nombre: a.nombre.clone(), icono: a.icono.clone() }), a)
-            };
-            self.elegidas.iter().map(una).collect()
-        })
-        .unwrap_or_default();
-
-        let mut y = arriba + px(4) - self.desplazado;
-        if let [(f, a)] = &fichas[..] {
-            l.icono(apps::icono(&f.icono), &f.nombre, px(M), y + px(4));
-            let x = px(M + 44);
-            l.texto(&f.nombre, 15, true, TEXTO, rect(x, y, l.ancho - px(M) - x, px(20)), LINEA);
-            l.texto(&format!("Hoy llevas {}", duracion(a.hoy)), 13, false, TENUE, rect(x, y + px(21), util - px(44), px(18)), LINEA);
-        } else {
-            let caben = 8.min(fichas.len());
-            for (i, (f, _)) in fichas.iter().take(caben).enumerate() {
-                l.icono(apps::icono(&f.icono), &f.nombre, px(M + 40 * i as i32), y - px(2));
-            }
-            let t = format!("{} apps, cada una con su propio límite", fichas.len());
-            l.texto(&t, 13, false, TENUE, rect(px(M), y + px(34), util, px(18)), LINEA);
-        }
-        y += px(60);
-
-        let [minutos, pausa, alarma] = self.relojes.map(|r| r.minutos);
-        self.pintar_reloj(l, Cual::Limite, (l.ancho - GRANDE.ancho()) / 2, y, &GRANDE);
-        y += px(GRANDE.alto + 8);
-        let ayuda = if self.elegido().is_some() { "Pulsa un número para escribirlo" } else { "Pon al menos 1 minuto" };
-        let color = if self.elegido().is_some() { TENUE } else { AMBAR };
-        l.texto(ayuda, 13, false, color, rect(px(M), y, util, px(18)), LINEA | DT_CENTER);
-        y += px(28);
-        let ancho = (util - 3 * px(8)) / 4;
-        for (i, m) in [10, 30, 60, 120].into_iter().enumerate() {
-            let r = rect(px(M) + i as i32 * (ancho + px(8)), y, ancho, px(34));
-            let encima = self.zona(l, r, 8, Accion::Minutos(m));
-            l.redondo(r, 8, if encima { ENCIMA } else { SUPERFICIE });
-            if m == minutos {
-                l.contorno(r, 8, 2, ACENTO);
-            }
-            l.texto(&en_minutos(m), 14, false, TEXTO, r, LINEA | DT_CENTER);
-        }
-        y += px(50);
-
-        l.texto("Al llegar al límite", 13, false, TENUE, rect(px(M), y, util, px(20)), LINEA);
-        y += px(24);
-        let modos = [
-            (Modo::Descanso, format!("Pausar {}", en_minutos(pausa)), "Descansas y el límite vuelve a empezar.".into(), Some((Cual::Pausa, "Duración"))),
-            (Modo::Dia, "Pausar hasta el día siguiente".into(), "No deja usarla hasta las 00:00.".into(), None),
-            (Modo::Alarma, "Solo alarma".into(), format!("Suena al llegar y cada {} mientras sigas.", en_minutos(alarma)), Some((Cual::Alarma, "Repetir cada"))),
-        ];
-        for (modo, t, detalle, tiempo) in modos {
-            let r = rect(px(M - 12), y, util + px(24), px(52));
-            if self.zona(l, r, 8, Accion::Modo(modo)) {
-                l.redondo(r, 8, SUPERFICIE);
-            }
-            self.casilla(l, rect(px(M), y + px(7), px(20), px(20)), self.modo == modo, true);
-            l.texto(&t, 14, true, TEXTO, rect(px(M + 34), y + px(6), util - px(34), px(20)), LINEA);
-            l.texto(&detalle, 13, false, TENUE, rect(px(M + 34), y + px(27), util - px(34), px(18)), LINEA);
-            y += px(53);
-            // La elegida enseña su tiempo y su alarma para poder cambiarlos.
-            if self.modo == modo {
-                let x = l.ancho - px(M) - PEQUENO.ancho();
-                let titulo = |t, y| l.texto(t, 13, false, TENUE, rect(px(M + 34), y, x - px(M + 42), px(PEQUENO.alto)), LINEA);
-                if let Some((cual, nombre)) = tiempo {
-                    titulo(nombre, y);
-                    self.pintar_reloj(l, cual, x, y, &PEQUENO);
-                    y += px(PEQUENO.alto + 8);
-                }
-                titulo("Sonido o vídeo", y);
-                self.pintar_suena(l, rect(x, y, PEQUENO.ancho(), px(PEQUENO.alto)));
-                y += px(PEQUENO.alto + 10);
-            }
-        }
-
-        let pasadas = fichas.iter().filter(|(_, a)| a.hoy >= f64::from(minutos) * 60.0).count();
-        let mut notas = Vec::new();
-        if pasadas > 0 && self.modo == Modo::Dia {
-            notas.push((AMBAR, if fichas.len() == 1 { "Hoy ya llevas más que eso: se pausará enseguida." } else { "Alguna ya pasa de ese tiempo hoy: se pausará enseguida." }));
-        }
-        if fichas.iter().any(|(_, a)| !a.se_puede_aflojar()) {
-            notas.push((TENUE, "El límite de hoy ya está en marcha: endurecerlo vale desde ahora; aflojarlo o quitarlo, desde las 00:00."));
-        }
-        if self.elegidas.contains(LOL) && self.modo != Modo::Alarma {
-            notas.push((TENUE, "En LoL, una partida empezada nunca se corta: al acabar se cierra el cliente."));
-        }
-        y += px(8);
-        for (color, t) in notas {
-            y = nota(l, y, t, color);
-        }
-        self.cabecera(l, "Límite de tiempo", arriba, self.anterior);
-        self.medir_lista(l, arriba, y + px(8));
-
-        let y = self.pie(l);
-        if fichas.iter().any(|(_, a)| a.limite.is_some()) {
-            self.boton(l, "Quitar límite", rect(px(M), y, px(130), px(38)), false, Some(Accion::Quitar));
-        }
-        self.boton(l, "Guardar", rect(l.ancho - px(M + 130), y, px(130), px(38)), true, self.elegido().map(|_| Accion::Guardar));
-    }
-
-    /// La alarma elegida; al pulsarla se cambia.
-    fn pintar_suena(&mut self, l: &Lienzo, r: RECT) {
-        let encima = self.zona(l, r, 10, Accion::Ir(Pantalla::Alarma));
-        l.redondo(r, 10, if encima { ENCIMA } else { SUPERFICIE });
-        let falta = self.suena_falta();
-        let t = if falta { "No encuentro el archivo" } else { nombre(&self.suena) };
-        let dentro = rect(r.left + px(12), r.top, r.right - r.left - px(40), r.bottom - r.top);
-        l.texto(t, 14, false, if falta { AMBAR } else { TEXTO }, dentro, LINEA);
-        let f = rect(r.right - px(26), (r.top + r.bottom - px(16)) / 2, px(16), px(16));
-        l.trazos(f, &DERECHA, if encima { TEXTO } else { TENUE });
-    }
-
-    fn pintar_alarma(&mut self, l: &Lienzo) {
-        let util = l.ancho - 2 * px(M);
-        let arriba = px(64);
-        let mut y = arriba + px(8) - self.desplazado;
-
-        l.texto("Tu sonido o vídeo", 13, false, TENUE, rect(px(M), y, util, px(20)), LINEA);
-        y += px(26);
-        if !self.propia.is_empty() {
-            let propia = self.propia.clone();
-            let (detalle, color) = match (self.falta, es_video(&propia)) {
-                (true, _) => ("No encuentro el archivo: sonaría la clásica", AMBAR),
-                (_, true) => ("Vídeo: se ve en el aviso", TENUE),
-                _ => ("Sonido", TENUE),
-            };
-            y = self.fila_alarma(l, y, nombre(&propia), Some((detalle, color)), &propia);
-            y += px(6);
-        }
-        let t = if self.propia.is_empty() { "Elegir archivo" } else { "Cambiar archivo" };
-        self.boton(l, t, rect(px(M), y, px(150), px(38)), false, Some(Accion::Archivo));
-        y += px(50);
-        let t = "Si es corto se repite, y al minuto se para. Pulsa «Entendido» en el aviso para pararlo antes.";
-        l.texto(t, 13, false, TENUE, rect(px(M), y, util, px(38)), DT_WORDBREAK);
-        y += px(54);
-
-        l.texto("Incluidas", 13, false, TENUE, rect(px(M), y, util, px(20)), LINEA);
-        y += px(24);
-        y = self.fila_alarma(l, y, nombre(""), None, "");
-        for (ruta, nombre) in sonido::de_windows() {
-            y = self.fila_alarma(l, y, nombre, None, ruta);
-        }
-        self.cabecera(l, "Elige la alarma", arriba, Pantalla::Limite);
-        self.medir_lista(l, arriba, y + px(8));
-
-        let y = self.pie(l);
-        self.boton(l, "Probar aviso", rect(px(M), y, px(130), px(38)), false, Some(Accion::Probar));
-        self.boton(l, "Listo", rect(l.ancho - px(M + 130), y, px(130), px(38)), true, Some(Accion::Listo));
-    }
-
-    /// Una alarma de la lista. Devuelve dónde empieza la siguiente.
-    fn fila_alarma(&mut self, l: &Lienzo, y: i32, nombre: &str, detalle: Option<(&str, u32)>, ruta: &str) -> i32 {
-        let util = l.ancho - 2 * px(M);
-        let alto = px(if detalle.is_some() { 52 } else { 42 });
-        let r = rect(px(M - 12), y, util + px(24), alto);
-        let encima = self.zona(l, r, 8, Accion::Suena(ruta.into()));
-        if encima {
-            l.redondo(r, 8, SUPERFICIE);
-        }
-        self.casilla(l, rect(px(M), y + (alto - px(20)) / 2, px(20), px(20)), self.suena == ruta, true);
-        let (x, ancho) = (px(M + 34), util - px(34 + 32));
-        match detalle {
-            Some((t, color)) => {
-                l.texto(nombre, 14, true, TEXTO, rect(x, y + px(6), ancho, px(20)), LINEA);
-                l.texto(t, 13, false, color, rect(x, y + px(27), ancho, px(18)), LINEA);
-            }
-            None => l.texto(nombre, 14, false, TEXTO, rect(x, y, ancho, alto), LINEA),
-        }
-        // Un triángulo: al pulsarla, suena.
-        let f = rect(l.ancho - px(M + 20), y + (alto - px(20)) / 2, px(20), px(20));
-        let puntas = [(7.0, 5.0), (15.0, 10.0), (7.0, 15.0)];
-        let lados = [(puntas[0], puntas[1]), (puntas[1], puntas[2]), (puntas[2], puntas[0])];
-        l.trazos(f, &lados, if encima { TEXTO } else { TENUE });
-        y + alto
-    }
-
-    /// Un reloj digital: horas : minutos. Cada parte se pulsa para escribirla y lleva
-    /// sus flechas a la derecha.
-    fn pintar_reloj(&mut self, l: &Lienzo, cual: Cual, x: i32, y: i32, e: &Esfera) {
-        let centrado = DT_SINGLELINE | DT_VCENTER | DT_CENTER;
-        let (h, m) = self.relojes[cual as usize].horas_y_minutos();
-        let [de_horas, de_minutos] = e.unidades;
-        let entre = px(e.caja + e.puntos);
-        l.texto(":", e.cifras, true, TENUE, rect(x + px(e.caja), y, px(e.puntos), px(e.alto_cifras)), centrado);
-        for (x, parte, n, unidad) in [(x, Parte::Horas, h, de_horas), (x + entre, Parte::Minutos, m, de_minutos)] {
-            let r = rect(x, y, px(e.caja), px(e.alto));
-            let encima = self.zona(l, r, 10, Accion::Escribir(cual, parte));
-            l.redondo(r, 10, if encima { ENCIMA } else { SUPERFICIE });
-            if self.campo == Some((cual, parte)) {
-                l.contorno(r, 10, 2, ACENTO);
-            }
-            let hueco = px(e.caja - e.flechas);
-            let t = format!("{n:02}");
-            if e.alto_cifras < e.alto {
-                // La unidad, debajo de las cifras.
-                l.texto(&t, e.cifras, true, TEXTO, rect(x, y, hueco, px(e.alto_cifras)), centrado);
-                let resto = e.alto - e.alto_cifras;
-                l.texto(unidad, 13, false, TENUE, rect(x, y + px(e.alto_cifras - 6), hueco, px(resto)), centrado);
-            } else {
-                let (izquierda, ancho) = (x + px(12), l.medir(&t, e.cifras, true));
-                l.texto(&t, e.cifras, true, TEXTO, rect(izquierda, y, hueco, px(e.alto)), DT_SINGLELINE | DT_VCENTER);
-                l.texto(unidad, 13, false, TENUE, rect(izquierda + ancho + px(4), y + px(1), hueco, px(e.alto)), DT_SINGLELINE | DT_VCENTER);
-            }
-            let alto = px(e.alto - 6) / 2;
-            for (mas, y) in [(true, y + px(3)), (false, y + px(3) + alto)] {
-                let f = rect(r.right - px(e.flechas), y, px(e.flechas - 3), alto);
-                let encima = self.zona(l, f, 7, Accion::Mover(cual, parte, mas));
-                if encima {
-                    l.redondo(f, 7, BORDE);
-                }
-                let (punta, base) = if mas { (7.5, 12.5) } else { (12.5, 7.5) };
-                let lado = px(16);
-                let hueco = rect((f.left + f.right - lado) / 2, (f.top + f.bottom - lado) / 2, lado, lado);
-                l.trazos(hueco, &[((5.0, base), (10.0, punta)), ((10.0, punta), (15.0, base))], if encima { TEXTO } else { TENUE });
-            }
-        }
+        self.tapar(l.alto, l.alto); // lo que se sale por abajo no se ve
     }
 
     // ------------------------------------------------------------- Teclado
@@ -1062,27 +801,35 @@ impl Panel {
         }
     }
 
+    /// Con el teclado en el menú, las flechas pasan de una sección a otra. Devuelve si lo está.
+    fn mover_en_menu(&mut self, abajo: bool) -> bool {
+        let n = SECCIONES.len();
+        let Some(i) = SECCIONES.iter().position(|(p, _)| self.foco == Some(Accion::Ir(*p))) else { return false };
+        self.foco = Some(Accion::Ir(SECCIONES[(i + if abajo { 1 } else { n - 1 }) % n].0));
+        true
+    }
+
     /// Devuelve true si hay que cerrar la ventana.
     fn tecla(&mut self, t: u16, mayus: bool) -> bool {
         match t {
             VK_ESCAPE if self.campo.is_some() => self.escribir_en(None),
-            VK_ESCAPE => match self.pantalla {
-                Pantalla::Hoy => return true,
-                Pantalla::Elegir | Pantalla::Historial | Pantalla::Contador => self.hacer(Accion::Ir(Pantalla::Hoy)),
-                Pantalla::Limite => self.hacer(Accion::Ir(self.anterior)),
-                Pantalla::Alarma => self.hacer(Accion::Listo),
-            },
+            VK_ESCAPE if self.pantalla == Pantalla::Hoy => return true,
+            VK_ESCAPE if self.pantalla == self.seccion() => self.hacer(Accion::Ir(Pantalla::Hoy)),
+            VK_ESCAPE => self.hacer(Accion::Volver),
             VK_TAB => self.mover_foco(mayus),
             VK_RETURN => {
                 let principal = match self.pantalla {
-                    Pantalla::Hoy => Some(Accion::Ir(Pantalla::Elegir)),
+                    Pantalla::Limites => Some(Accion::Ir(Pantalla::Elegir)),
                     Pantalla::Elegir => (!self.elegidas.is_empty()).then_some(Accion::Continuar),
                     Pantalla::Limite => Some(Accion::Guardar),
                     Pantalla::Alarma => Some(Accion::Listo),
-                    Pantalla::Historial | Pantalla::Contador => None,
+                    _ => None,
                 };
                 if let Some(a) = self.foco.clone().or(principal) {
-                    self.hacer(a);
+                    self.hacer(a.clone());
+                    if SECCIONES.iter().any(|(p, _)| a == Accion::Ir(*p)) {
+                        self.foco = Some(a); // el teclado se queda en el menú
+                    }
                 }
             }
             VK_LEFT | VK_RIGHT if self.pantalla == Pantalla::Limite => {
@@ -1098,6 +845,7 @@ impl Panel {
                     self.hacer(Accion::Mover(cual, parte, t == VK_UP));
                 }
             }
+            VK_UP | VK_DOWN if self.mover_en_menu(t == VK_DOWN) => {}
             VK_UP => self.desplazar(-px(48)),
             VK_DOWN => self.desplazar(px(48)),
             VK_PRIOR => self.desplazar(-px(400)),
@@ -1204,11 +952,21 @@ fn ancho_de(hwnd: HWND) -> i32 {
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
-            let l = Lienzo::nuevo(hwnd);
-            con(|p| p.pintar(&l));
+            let mut l = Lienzo::nuevo(hwnd);
+            con(|p| p.pintar(&mut l));
             return 0;
         }
         WM_ERASEBKGND => return 1,
+        WM_GETMINMAXINFO => {
+            let (x, y) = con_marco(MINIMO);
+            (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT { x, y };
+            return 0;
+        }
+        WM_MOVE => {
+            recordar(hwnd);
+            return 0;
+        }
+        WM_SIZE => recordar(hwnd),
         WM_MOUSEMOVE => {
             let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             TrackMouseEvent(&mut t);
