@@ -124,8 +124,11 @@ impl Datos {
         for (clave, a) in &r.apps {
             escribir_app(&mut t, clave, a);
         }
-        // Escribir aparte y cambiar, para no perder los datos si se va la luz.
         let ruta = self.carpeta.join(ARCHIVO);
+        if fs::read(&ruta).is_ok_and(|b| b == t.as_bytes()) {
+            return historial; // ya está todo guardado
+        }
+        // Escribir aparte y cambiar, para no perder los datos si se va la luz.
         let tmp = ruta.with_extension("tmp");
         fs::write(&tmp, t)?;
         fs::rename(&tmp, &ruta)?;
@@ -246,6 +249,31 @@ mod tests {
         d.sitio = None;
         d.guardar(&mut r).unwrap();
         assert_eq!(Datos::cargar(dir.clone()).0.sitio, None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn solo_escribe_si_algo_cambia() {
+        let dir = carpeta("quieto");
+        let archivo = dir.join(ARCHIVO);
+        let (mut d, mut r, _) = Datos::cargar(dir.clone());
+        d.guardar(&mut r).unwrap();
+        // Con una fecha vieja: si se vuelve a escribir, la pierde.
+        let vieja = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        fs::File::options().write(true).open(&archivo).unwrap().set_modified(vieja).unwrap();
+        let fecha = || fs::metadata(&archivo).unwrap().modified().unwrap();
+        d.guardar(&mut r).unwrap();
+        assert_eq!(fecha(), vieja);
+        d.oculto = true;
+        d.guardar(&mut r).unwrap();
+        assert_ne!(fecha(), vieja);
+        // Si alguien lo borra o lo cambia, vuelve a quedar bien.
+        fs::remove_file(&archivo).unwrap();
+        d.guardar(&mut r).unwrap();
+        assert!(Datos::cargar(dir.clone()).0.oculto);
+        fs::write(&archivo, "otra cosa").unwrap();
+        d.guardar(&mut r).unwrap();
+        assert!(Datos::cargar(dir.clone()).0.oculto);
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -136,6 +136,7 @@ El número de versión se cambia en `Cargo.toml`.
 - `src/reloj.rs`: escribir un tiempo en horas y minutos.
 - `src/alarma.rs`: con qué puede avisar una app.
 - `src/catalogo.rs`: qué programa corresponde a cada app.
+- `src/programas.rs`: qué programas hay en marcha, preguntándoselo a Windows lo menos posible.
 - `src/historial.rs`: lo usado cada día.
 - `src/fechas.rs`: días, semanas y sus nombres.
 - `src/grafica.rs`: las cuentas del círculo y de las barras.

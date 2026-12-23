@@ -4,9 +4,10 @@
 use super::w;
 use bienestar::{
     catalogo::{clave_de_exe, es_cliente_lol, LOL_PARTIDA},
+    programas::{Lista, Programas},
     registro::Lol,
 };
-use std::collections::HashMap;
+use std::cell::RefCell;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT, WAIT_OBJECT_0},
     Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
@@ -46,8 +47,8 @@ pub fn texto_de(b: &[u16]) -> String {
     String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())])
 }
 
-fn procesos() -> HashMap<u32, String> {
-    let mut todos = HashMap::new();
+fn procesos() -> Lista {
+    let mut todos = Lista::new();
     // SAFETY: la estructura lleva su tamaño y la lista se cierra al terminar.
     unsafe {
         let lista = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -65,14 +66,11 @@ fn procesos() -> HashMap<u32, String> {
     todos
 }
 
-pub fn mirar() -> (Lol, Option<Frente>) {
-    let todos = procesos();
-    let mut lol = Lol::default();
-    for nombre in todos.values() {
-        lol.partida |= nombre.eq_ignore_ascii_case(LOL_PARTIDA);
-        lol.cliente |= es_cliente_lol(nombre);
-    }
-    (lol, frente(&todos))
+thread_local!(static PROGRAMAS: RefCell<Programas> = RefCell::default());
+
+/// La app que hay delante y, con `con_lol`, qué hay abierto del LoL.
+pub fn mirar(con_lol: bool) -> (Lol, Option<Frente>) {
+    PROGRAMAS.with_borrow_mut(|p| p.paso(con_lol, procesos, frente))
 }
 
 fn pid_de(hwnd: HWND) -> u32 {
@@ -123,7 +121,8 @@ pub fn relevar(contador: HWND) -> bool {
     true
 }
 
-fn frente(todos: &HashMap<u32, String>) -> Option<Frente> {
+/// `nombre` dice cómo se llama el archivo de un programa.
+fn frente(nombre: &mut dyn FnMut(u32) -> Option<String>) -> Option<Frente> {
     // SAFETY: no recibe punteros; puede devolver nulo.
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.is_null() || (ausente() && !pantalla_completa(hwnd)) {
@@ -133,14 +132,15 @@ fn frente(todos: &HashMap<u32, String>) -> Option<Frente> {
     if pid == std::process::id() {
         return None; // mirar Bienestar no cuenta, se llame como se llame su archivo
     }
-    let tienda = todos.get(&pid)?.eq_ignore_ascii_case("ApplicationFrameHost.exe");
+    let mut exe = nombre(pid)?;
+    let tienda = exe.eq_ignore_ascii_case("ApplicationFrameHost.exe");
     if tienda {
         let mut par = (pid, 0);
         // SAFETY: `par` vive durante la llamada, que no vuelve hasta acabar.
         unsafe { EnumChildWindows(hwnd, Some(otro_proceso), (&raw mut par) as LPARAM) };
         pid = par.1;
+        exe = nombre(pid)?;
     }
-    let exe = todos.get(&pid)?.clone();
     Some(Frente { clave: clave_de_exe(&exe)?, hwnd, exe, pid, tienda })
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "bienestar"
-version = "1.6.0"
+version = "1.6.1"
 edition = "2021"
 description = "Tiempo de uso por app y límites diarios para Windows"
 publish = false

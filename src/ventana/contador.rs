@@ -51,6 +51,10 @@ struct Estado {
     moderno: bool,
     /// App que se está intentando pausar y cuántas veces seguidas.
     intentos: (String, u32),
+    /// Lo que dice el icono junto al reloj, si ya está puesto.
+    rotulo: String,
+    /// La huella de lo que se ve en el contador.
+    pintado: u64,
 }
 
 thread_local!(static ESTADO: RefCell<Option<Estado>> = const { RefCell::new(None) });
@@ -135,8 +139,8 @@ pub fn ejecutar() {
         }
         let moderno = estilo_moderno(hwnd);
         let intentos = (String::new(), 0);
-        ESTADO.set(Some(Estado { hwnd, r, datos, reloj: Instant::now(), pasos: 0, agarre: None, moderno, intentos }));
-        bandeja(hwnd, NIM_ADD);
+        let (rotulo, pintado) = (String::new(), 0);
+        ESTADO.set(Some(Estado { hwnd, r, datos, reloj: Instant::now(), pasos: 0, agarre: None, moderno, intentos, rotulo, pintado }));
         SetTimer(hwnd, 1, 1000, None);
         paso(hwnd);
         if !oculto {
@@ -276,9 +280,10 @@ fn conocer(f: &Frente) {
     });
 }
 
-/// Se ejecuta una vez por segundo.
+/// Se ejecuta una vez por segundo, todo el día: lo que cuesta solo se hace si hace falta.
 fn paso(hwnd: HWND) {
-    let (lol, frente) = procesos::mirar();
+    let con_lol = con(|e| e.r.apps.get(LOL).is_some_and(|a| a.limite.is_some())).unwrap_or(false);
+    let (lol, frente) = procesos::mirar(con_lol);
     if let Some(f) = &frente {
         conocer(f);
     }
@@ -302,10 +307,16 @@ fn paso(hwnd: HWND) {
     for (clave, s) in sucesos {
         atender(&clave, s, frente.as_ref());
     }
-    bandeja(hwnd, NIM_MODIFY);
-    panel::refrescar();
-    // SAFETY: ventana propia.
-    unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+    rotular(hwnd);
+    panel::poner_al_dia();
+    if con(|e| !e.datos.oculto) == Some(true) {
+        let l = Lienzo::ensayo(hwnd);
+        pintar_contador(&l);
+        if con(|e| e.pintado) != Some(l.huella()) {
+            // SAFETY: ventana propia.
+            unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+        }
+    }
 }
 
 /// Lo que enseña un aviso de la app de la que habla.
@@ -379,8 +390,18 @@ fn pausar(clave: &str, app: &App, limite: &str, frente: Option<&Frente>) {
     }
 }
 
-fn bandeja(hwnd: HWND, accion: u32) {
-    let texto = con(|e| format!("Bienestar: {} hoy", duracion(e.r.total())));
+/// Pone al día lo que dice el icono junto al reloj. Si todavía no está, lo pone: al encender
+/// el PC, la barra de tareas puede tardar en aceptarlo.
+fn rotular(hwnd: HWND) {
+    let nuevo = con(|e| Some(format!("Bienestar: {} hoy", duracion(e.r.total()))).filter(|t| *t != e.rotulo)).flatten();
+    let Some(nuevo) = nuevo else { return };
+    if bandeja(hwnd, NIM_MODIFY, &nuevo) || bandeja(hwnd, NIM_ADD, &nuevo) {
+        con(|e| e.rotulo = nuevo);
+    }
+}
+
+/// Devuelve si Windows ha podido.
+fn bandeja(hwnd: HWND, accion: u32, texto: &str) -> bool {
     // SAFETY: estructura con su tamaño puesto; Windows copia el contenido.
     unsafe {
         let mut d = NOTIFYICONDATAW {
@@ -392,10 +413,10 @@ fn bandeja(hwnd: HWND, accion: u32) {
             hIcon: icono(),
             ..std::mem::zeroed()
         };
-        for (hueco, letra) in d.szTip[..127].iter_mut().zip(texto.unwrap_or_default().encode_utf16()) {
+        for (hueco, letra) in d.szTip[..127].iter_mut().zip(texto.encode_utf16()) {
             *hueco = letra;
         }
-        Shell_NotifyIconW(accion, &d);
+        Shell_NotifyIconW(accion, &d) != 0
     }
 }
 
@@ -439,8 +460,7 @@ fn menu(hwnd: HWND) {
 }
 
 /// La app con límite que se está usando; si no hay, el total del día.
-fn pintar_contador(hwnd: HWND) {
-    let l = Lienzo::nuevo(hwnd);
+fn pintar_contador(l: &Lienzo) {
     con(|e| {
         let (m, linea) = (px(16), DT_SINGLELINE | DT_END_ELLIPSIS);
         let util = l.ancho - 2 * m;
@@ -482,7 +502,11 @@ fn mensaje_barra_creada() -> u32 {
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER => paso(hwnd),
-        WM_PAINT => pintar_contador(hwnd),
+        WM_PAINT => {
+            let l = Lienzo::nuevo(hwnd);
+            pintar_contador(&l);
+            con(|e| e.pintado = l.huella());
+        }
         WM_ERASEBKGND => return 1,
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
 
@@ -541,10 +565,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_DESTROY => {
             aviso::cerrar(); // si hay un vídeo en marcha, se para antes de salir
             guardar();
-            bandeja(hwnd, NIM_DELETE);
+            bandeja(hwnd, NIM_DELETE, "");
             PostQuitMessage(0);
         }
-        m if m == mensaje_barra_creada() => bandeja(hwnd, NIM_ADD), // se reinició el Explorador
+        // Se reinició el Explorador, y el icono se fue con él.
+        m if m == mensaje_barra_creada() => {
+            con(|e| e.rotulo.clear());
+            rotular(hwnd);
+        }
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     0

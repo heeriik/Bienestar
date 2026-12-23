@@ -184,6 +184,8 @@ struct Panel {
     dia: i64,
     por_semana: bool,
     con_windows: bool,
+    /// La huella de lo que se ve.
+    pintado: u64,
 }
 
 fn en_minutos(m: u32) -> String {
@@ -203,6 +205,23 @@ pub fn refrescar() {
     if !VENTANA.get().is_null() {
         // SAFETY: la ventana sigue viva mientras VENTANA no sea nula.
         unsafe { InvalidateRect(VENTANA.get(), std::ptr::null(), 0) };
+    }
+}
+
+/// La vuelve a pintar si lo que enseña ha cambiado con el tiempo: se llama cada segundo.
+pub fn poner_al_dia() {
+    let v = VENTANA.get();
+    // SAFETY: igual que en `refrescar`.
+    if v.is_null() || unsafe { IsIconic(v) } != 0 {
+        return;
+    }
+    let mut l = Lienzo::ensayo(v);
+    let cambia = con(|p| {
+        p.pintar(&mut l);
+        l.huella() != p.pintado
+    });
+    if cambia == Some(true) {
+        refrescar();
     }
 }
 
@@ -299,6 +318,7 @@ pub fn abrir() {
             dia: 0,
             por_semana: false,
             con_windows: inicio::activado(),
+            pintado: 0,
         }));
         VENTANA.set(v);
         ShowWindow(v, como);
@@ -953,7 +973,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     match msg {
         WM_PAINT => {
             let mut l = Lienzo::nuevo(hwnd);
-            con(|p| p.pintar(&mut l));
+            con(|p| {
+                p.pintar(&mut l);
+                p.pintado = l.huella();
+            });
             return 0;
         }
         WM_ERASEBKGND => return 1,

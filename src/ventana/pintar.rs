@@ -1,10 +1,17 @@
 //! Dibujo plano y sin parpadeos: se pinta en memoria y se copia de una vez.
 //! El texto va con GDI (se ve igual que en el resto de Windows) y las formas
 //! redondeadas se calculan aquí, píxel a píxel, para que los bordes salgan suaves.
+//!
+//! Eso cuesta, así que las ventanas solo se vuelven a pintar si van a salir distintas. Para
+//! saberlo se hace un ensayo: se recorre lo mismo sin pintar nada y se comparan las huellas.
 
 use super::{px, w};
 use bienestar::{grafica::GRIS, registro::Tono};
-use std::f32::consts::TAU;
+use std::{
+    cell::RefCell,
+    f32::consts::TAU,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::*,
@@ -85,6 +92,15 @@ pub fn texto(dc: HDC, t: &str, tam: i32, negrita: bool, color: u32, mut r: RECT,
     r
 }
 
+fn lados(r: RECT) -> [i32; 4] {
+    [r.left, r.top, r.right, r.bottom]
+}
+
+/// Una medida que cambia poco a poco, para la huella: menos de medio píxel no se nota.
+fn medios(v: f32) -> i32 {
+    (v * 2.0).round() as i32
+}
+
 /// Distancia de un punto al borde de un rectángulo de esquinas redondas.
 fn borde_de(r: RECT, radio: i32) -> impl Fn(f32, f32) -> f32 {
     let (a, h) = ((r.right - r.left) as f32 / 2.0, (r.bottom - r.top) as f32 / 2.0);
@@ -106,6 +122,7 @@ fn a_trazo((x, y): (f32, f32), &((x1, y1), (x2, y2)): &Linea) -> f32 {
 pub struct Lienzo {
     hwnd: HWND,
     ps: PAINTSTRUCT,
+    /// Nulo si es un ensayo.
     pantalla: HDC,
     mapa: HBITMAP,
     previo: HGDIOBJ,
@@ -119,46 +136,90 @@ pub struct Lienzo {
     /// contando desde su borde izquierdo.
     pub x: i32,
     pub ancho: i32,
+    huella: RefCell<DefaultHasher>,
 }
 
 impl Lienzo {
     /// Solo dentro de WM_PAINT.
     pub fn nuevo(hwnd: HWND) -> Lienzo {
-        // SAFETY: `hwnd` es la ventana que está recibiendo WM_PAINT; todo lo que se
-        // crea aquí se libera en Drop.
+        // SAFETY: `hwnd` es la ventana que está recibiendo WM_PAINT.
         unsafe {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let pantalla = BeginPaint(hwnd, &mut ps);
+            Lienzo::en(hwnd, ps, pantalla)
+        }
+    }
+
+    /// Para ver qué huella saldría al pintar, sin dibujar nada.
+    pub fn ensayo(hwnd: HWND) -> Lienzo {
+        // SAFETY: sin pantalla no se usa la estructura.
+        unsafe { Lienzo::en(hwnd, std::mem::zeroed(), std::ptr::null_mut()) }
+    }
+
+    /// Todo lo que crea lo libera Drop.
+    unsafe fn en(hwnd: HWND, ps: PAINTSTRUCT, pantalla: HDC) -> Lienzo {
+        // SAFETY: ventana propia, y salidas y estructuras válidas.
+        unsafe {
             let mut r: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut r);
-            let dc = CreateCompatibleDC(pantalla);
-            let mut formato: BITMAPINFO = std::mem::zeroed();
-            formato.bmiHeader = BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: r.right.max(1),
-                biHeight: -r.bottom.max(1), // negativo: la primera fila es la de arriba
-                biPlanes: 1,
-                biBitCount: 32,
-                ..formato.bmiHeader
+            let nada = std::ptr::null_mut();
+            let mut l = Lienzo {
+                hwnd,
+                ps,
+                pantalla,
+                mapa: nada,
+                previo: nada,
+                pixeles: std::ptr::null_mut(),
+                dc: CreateCompatibleDC(pantalla),
+                entero: r.right,
+                alto: r.bottom,
+                x: 0,
+                ancho: r.right,
+                huella: RefCell::default(),
             };
-            let mut pixeles = std::ptr::null_mut();
-            let mapa = CreateDIBSection(dc, &formato, DIB_RGB_COLORS, &mut pixeles, std::ptr::null_mut(), 0);
-            let previo = SelectObject(dc, mapa);
-            let pixeles = pixeles.cast();
-            let l = Lienzo { hwnd, ps, pantalla, mapa, previo, pixeles, dc, entero: r.right, alto: r.bottom, x: 0, ancho: r.right };
+            if !pantalla.is_null() {
+                let mut formato: BITMAPINFO = std::mem::zeroed();
+                formato.bmiHeader = BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: r.right.max(1),
+                    biHeight: -r.bottom.max(1), // negativo: la primera fila es la de arriba
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..formato.bmiHeader
+                };
+                let mut pixeles = std::ptr::null_mut();
+                l.mapa = CreateDIBSection(l.dc, &formato, DIB_RGB_COLORS, &mut pixeles, std::ptr::null_mut(), 0);
+                l.previo = SelectObject(l.dc, l.mapa);
+                l.pixeles = pixeles.cast();
+            }
             l.rellenar(r, FONDO);
             l
         }
     }
 
+    /// Un número que resume lo pintado hasta ahora: si es el mismo, se ve lo mismo.
+    pub fn huella(&self) -> u64 {
+        self.huella.borrow().finish()
+    }
+
+    /// Suma a la huella algo que se va a pintar. Devuelve si hay que pintarlo de verdad.
+    fn apuntar(&self, que: impl Hash) -> bool {
+        que.hash(&mut *self.huella.borrow_mut());
+        !self.pantalla.is_null()
+    }
+
     /// Desde ahora se pinta en la franja que empieza en `x`.
     pub fn franja(&mut self, (x, ancho): (i32, i32)) {
+        self.apuntar(("franja", x));
         // SAFETY: el contexto es de este lienzo; no se pide el origen de antes.
         unsafe { SetViewportOrgEx(self.dc, x, 0, std::ptr::null_mut()) };
         (self.x, self.ancho) = (x, ancho);
     }
 
     pub fn rellenar(&self, r: RECT, color: u32) {
+        if !self.apuntar(("relleno", lados(r), color)) {
+            return;
+        }
         // SAFETY: la brocha se borra justo después de usarla.
         unsafe {
             let b = CreateSolidBrush(color);
@@ -168,9 +229,10 @@ impl Lienzo {
     }
 
     /// Pinta donde `distancia` (al borde de la forma, negativa por dentro) lo diga.
-    /// En el borde mezcla el color con lo que haya debajo según cuánto cubre.
-    fn forma(&self, r: RECT, color: u32, distancia: impl Fn(f32, f32) -> f32) {
-        if self.pixeles.is_null() {
+    /// En el borde mezcla el color con lo que haya debajo según cuánto cubre. `cual` es lo que
+    /// distingue esta forma de otra que ocupe lo mismo.
+    fn forma(&self, cual: impl Hash, r: RECT, color: u32, distancia: impl Fn(f32, f32) -> f32) {
+        if !self.apuntar((cual, lados(r), color)) || self.pixeles.is_null() {
             return;
         }
         // SAFETY: vacía lo que GDI tenga pendiente antes de tocar los píxeles.
@@ -194,12 +256,12 @@ impl Lienzo {
     }
 
     pub fn redondo(&self, r: RECT, radio: i32, color: u32) {
-        self.forma(r, color, borde_de(r, radio));
+        self.forma(("redondo", radio), r, color, borde_de(r, radio));
     }
 
     pub fn contorno(&self, r: RECT, radio: i32, grosor: i32, color: u32) {
         let (d, medio) = (borde_de(r, radio), px(grosor) as f32 / 2.0);
-        self.forma(r, color, |x, y| (d(x, y) + medio).abs() - medio);
+        self.forma(("contorno", radio, grosor), r, color, |x, y| (d(x, y) + medio).abs() - medio);
     }
 
     /// Trazos en una cuadrícula de 20 x 20 colocada en `r`.
@@ -211,7 +273,8 @@ impl Lienzo {
     pub fn trazos_de(&self, r: RECT, lineas: &[Linea], grosor: f32, color: u32) {
         let e = (r.right - r.left) as f32 / 20.0;
         let (ox, oy) = (r.left as f32, r.top as f32);
-        self.forma(r, color, |x, y| {
+        let puntos: Vec<[u32; 4]> = lineas.iter().map(|((a, b), (c, d))| [a, b, c, d].map(|v| v.to_bits())).collect();
+        self.forma(("trazos", puntos, grosor.to_bits()), r, color, |x, y| {
             let p = ((x - ox) / e, (y - oy) / e);
             (lineas.iter().map(|t| a_trazo(p, t)).fold(f32::MAX, f32::min) - grosor / 2.0) * e
         });
@@ -226,7 +289,8 @@ impl Lienzo {
             right: (x1.max(x2) + grosor) as i32 + 1,
             bottom: (y1.max(y2) + grosor) as i32 + 1,
         };
-        self.forma(caja, color, |x, y| a_trazo((x, y), &t) - grosor / 2.0);
+        let cual = ("linea", [x1, y1, x2, y2, grosor].map(medios));
+        self.forma(cual, caja, color, |x, y| a_trazo((x, y), &t) - grosor / 2.0);
     }
 
     /// Un trozo de anillo o, sin `tramo`, el anillo entero. `radio` llega a la mitad del
@@ -243,7 +307,8 @@ impl Lienzo {
         let hacia = |v: f32| ((TAU * v).sin(), -(TAU * v).cos());
         let cortes = tramo.map(|(desde, hasta)| (hacia(desde), hacia(hasta), hasta - desde > 0.5));
         let hueco = px(1) as f32;
-        self.forma(caja, color, |x, y| {
+        let cual = ("anillo", [cx, cy, radio, grosor].map(medios), tramo.map(|(a, b)| [a, b].map(|v| medios(v * TAU * radio))));
+        self.forma(cual, caja, color, |x, y| {
             let (x, y) = (x - cx, y - cy);
             let borde = (x.hypot(y) - radio).abs() - grosor / 2.0;
             let Some(((ax, ay), (bx, by), mas_de_media)) = cortes else { return borde };
@@ -255,7 +320,7 @@ impl Lienzo {
 
     /// Una barra de pie: redonda por arriba y recta por abajo.
     pub fn columna(&self, r: RECT, color: u32) {
-        self.forma(r, color, borde_de(RECT { bottom: r.bottom + px(8), ..r }, 4));
+        self.forma("columna", r, color, borde_de(RECT { bottom: r.bottom + px(8), ..r }, 4));
     }
 
     /// Barra de lo usado frente al límite.
@@ -278,8 +343,10 @@ impl Lienzo {
             self.texto(&inicial, 15, true, TEXTO, r, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
             return;
         }
-        // SAFETY: icono válido; Windows no se lo queda.
-        unsafe { DrawIconEx(self.dc, x, y, i, lado, lado, 0, std::ptr::null_mut(), DI_NORMAL) };
+        if self.apuntar(("icono", i, x, y)) {
+            // SAFETY: icono válido; Windows no se lo queda.
+            unsafe { DrawIconEx(self.dc, x, y, i, lado, lado, 0, std::ptr::null_mut(), DI_NORMAL) };
+        }
     }
 
     /// Borde fino de las ventanas sin marco, con las esquinas que les pone Windows.
@@ -288,7 +355,9 @@ impl Lienzo {
     }
 
     pub fn texto(&self, t: &str, tam: i32, negrita: bool, color: u32, r: RECT, formato: u32) {
-        texto(self.dc, t, tam, negrita, color, r, formato);
+        if self.apuntar(("texto", t, tam, negrita, color, lados(r), formato)) {
+            texto(self.dc, t, tam, negrita, color, r, formato);
+        }
     }
 
     pub fn medir(&self, t: &str, tam: i32, negrita: bool) -> i32 {
@@ -300,13 +369,15 @@ impl Lienzo {
 impl Drop for Lienzo {
     fn drop(&mut self) {
         self.franja((0, self.entero));
-        // SAFETY: libera exactamente lo creado en `nuevo`.
+        // SAFETY: libera exactamente lo creado en `en`.
         unsafe {
-            BitBlt(self.pantalla, 0, 0, self.entero, self.alto, self.dc, 0, 0, SRCCOPY);
-            SelectObject(self.dc, self.previo);
-            DeleteObject(self.mapa);
+            if !self.pantalla.is_null() {
+                BitBlt(self.pantalla, 0, 0, self.entero, self.alto, self.dc, 0, 0, SRCCOPY);
+                SelectObject(self.dc, self.previo);
+                DeleteObject(self.mapa);
+                EndPaint(self.hwnd, &self.ps);
+            }
             DeleteDC(self.dc);
-            EndPaint(self.hwnd, &self.ps);
         }
     }
 }

@@ -5,6 +5,7 @@ pub mod datos;
 pub mod fechas;
 pub mod grafica;
 pub mod historial;
+pub mod programas;
 pub mod registro;
 pub mod reloj;
 pub mod sitio;
