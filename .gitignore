@@ -1,0 +1,8 @@
+/target
+# Lo que sale al compilar y empaquetar
+/Bienestar.exe
+/paquete/Bienestar.cer
+*.msix
+# De Microsoft; lo trae paquete/traer-herramientas.ps1
+/paquete/herramientas/
+/paquete/*.winmd

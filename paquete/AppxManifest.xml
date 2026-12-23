@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La ficha de Bienestar para Windows: cómo se llama, qué enseña y qué piezas suyas usa. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 com desktop desktop6 rescap">
+
+  <!-- «Publisher» tiene que ser igual que el nombre del certificado con el que se firma.
+       La versión la pone empaquetar.ps1, que la lee de Cargo.toml. -->
+  <Identity Name="Bienestar" Publisher="CN=Bienestar" Version="0.0.0.0" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Bienestar</DisplayName>
+    <PublisherDisplayName>Bienestar</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <!-- Sin esto, Windows guardaría los datos en una carpeta privada y los borraría al
+         desinstalar. Así siguen en %LOCALAPPDATA%\Bienestar, como con el .exe suelto. -->
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+    <!-- La pieza de Microsoft que lleva los widgets. -->
+    <PackageDependency Name="Microsoft.WindowsAppRuntime.2" MinVersion="2.4.0.0" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="es-ES" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="Bienestar.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Bienestar"
+        Description="Cuenta el tiempo que usas cada app y te ayuda a ponerle límite."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+
+        <!-- «Abrir al encender el PC». Sale en Configuración > Aplicaciones > Inicio. -->
+        <desktop:Extension Category="windows.startupTask" Executable="Bienestar.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="Bienestar" Enabled="false" DisplayName="Bienestar" />
+        </desktop:Extension>
+
+        <!-- El programa que atiende al widget: el mismo .exe, con otro argumento.
+             Los dos son los de src/ventana/widget.rs. -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="Bienestar.exe" Arguments="-RegisterProcessAsComServer" DisplayName="Bienestar">
+              <com:Class Id="7a1f0c52-3d5e-4b0e-9c6a-5f2e8b41d907" DisplayName="Bienestar" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+
+        <!-- El widget, como sale en el panel de Windows + W. -->
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.widgets" DisplayName="Bienestar" Id="Bienestar" PublicFolder="Public">
+            <uap3:Properties>
+              <WidgetProvider>
+                <ProviderIcons>
+                  <Icon Path="Assets\Widget.png" />
+                </ProviderIcons>
+                <Activation>
+                  <CreateInstance ClassId="7a1f0c52-3d5e-4b0e-9c6a-5f2e8b41d907" />
+                </Activation>
+                <Definitions>
+                  <Definition Id="Hoy" DisplayName="Bienestar" Description="Tu tiempo de hoy y las apps que más has usado." AllowMultiple="false">
+                    <Capabilities>
+                      <Capability>
+                        <Size Name="small" />
+                      </Capability>
+                      <Capability>
+                        <Size Name="medium" />
+                      </Capability>
+                      <Capability>
+                        <Size Name="large" />
+                      </Capability>
+                    </Capabilities>
+                    <ThemeResources>
+                      <Icons>
+                        <Icon Path="Assets\Widget.png" />
+                      </Icons>
+                      <Screenshots>
+                        <Screenshot Path="Assets\MuestraClara.png" DisplayAltText="Un círculo con el tiempo de hoy repartido por apps" />
+                      </Screenshots>
+                      <DarkMode>
+                        <Icons>
+                          <Icon Path="Assets\Widget.png" />
+                        </Icons>
+                        <Screenshots>
+                          <Screenshot Path="Assets\MuestraOscura.png" DisplayAltText="Un círculo con el tiempo de hoy repartido por apps" />
+                        </Screenshots>
+                      </DarkMode>
+                      <LightMode />
+                    </ThemeResources>
+                  </Definition>
+                </Definitions>
+              </WidgetProvider>
+            </uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
+
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+
+  <Extensions>
+    <!-- Cómo se pasa la interfaz del widget de un programa a otro. La pieza de Microsoft no
+         la declara; la plataforma de widgets lo hace igual que aquí. -->
+    <Extension Category="windows.activatableClass.proxyStub">
+      <ProxyStub ClassId="00000355-0000-0000-C000-000000000046">
+        <Path>Microsoft.Windows.Widgets.winmd</Path>
+        <Interface Name="Microsoft.Windows.Widgets.Providers.IWidgetProvider" InterfaceId="5C5774CC-72A0-452D-B9ED-075C0DD25EED" />
+      </ProxyStub>
+    </Extension>
+  </Extensions>
+</Package>
